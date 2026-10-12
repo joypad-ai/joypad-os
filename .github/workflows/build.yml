@@ -117,6 +117,15 @@ jobs:
           submodules: recursive
           fetch-depth: 0
 
+      # The submodules check out pristine, so the patches `make init` would have
+      # applied are absent here. They must be applied or the artifacts this job
+      # publishes are built from unpatched sources -- and the current patch is a
+      # pure type widening, so an unpatched build compiles clean and fails only
+      # at runtime. Runs on the runner, not in the build container, which also
+      # avoids git's dubious-ownership refusal on the mounted workspace.
+      - name: Apply submodule patches
+        run: patches/apply.sh
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -184,6 +193,15 @@ jobs:
           token: ${{ secrets.JOYBOT_PAT || secrets.GITHUB_TOKEN }}
           submodules: recursive
           fetch-depth: 0
+
+      # The submodules check out pristine, so the patches `make init` would have
+      # applied are absent here. They must be applied or the artifacts this job
+      # publishes are built from unpatched sources -- and the current patch is a
+      # pure type widening, so an unpatched build compiles clean and fails only
+      # at runtime. Runs on the runner, not in the build container, which also
+      # avoids git's dubious-ownership refusal on the mounted workspace.
+      - name: Apply submodule patches
+        run: patches/apply.sh
 
       - name: Get commit hash
         id: commit
@@ -270,6 +288,15 @@ jobs:
           token: ${{ secrets.JOYBOT_PAT || secrets.GITHUB_TOKEN }}
           submodules: recursive
           fetch-depth: 0
+
+      # The submodules check out pristine, so the patches `make init` would have
+      # applied are absent here. They must be applied or the artifacts this job
+      # publishes are built from unpatched sources -- and the current patch is a
+      # pure type widening, so an unpatched build compiles clean and fails only
+      # at runtime. Runs on the runner, not in the build container, which also
+      # avoids git's dubious-ownership refusal on the mounted workspace.
+      - name: Apply submodule patches
+        run: patches/apply.sh
 
       - name: Install west
         run: |
