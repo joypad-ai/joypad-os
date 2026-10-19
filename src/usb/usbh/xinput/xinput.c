@@ -192,6 +192,19 @@ void tuh_xinput_mount_cb(uint8_t dev_addr, uint8_t instance, const xinputh_inter
     case XBOXOG:          xname = "Xbox OG";           break;
     default:              xname = "Xbox Controller";   break;
   }
+
+  // Per-model override. The switch above names by protocol type, so every GIP
+  // device -- which is matched generically on bInterfaceSubClass 0x47 /
+  // bInterfaceProtocol 0xD0, not by PID -- reports as "Xbox One". That is right
+  // for a controller and wrong for accessory-class hardware, which shows up
+  // under the wrong name in device info, the web config and the CDC logs.
+  // Naming only: these devices already mount and parse via the generic path.
+  uint16_t vid = 0, pid = 0;
+  tuh_vid_pid_get(dev_addr, &vid, &pid);
+  if (vid == 0x045E && pid == 0x0B1A) {
+    xname = "Xbox Adaptive Joystick";
+  }
+
   hid_set_product_name(dev_addr, xname);
 
   // Register Xbox One controllers for auth passthrough
