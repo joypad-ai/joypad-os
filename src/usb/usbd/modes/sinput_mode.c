@@ -83,6 +83,11 @@ static bool cached_has_touch = false;
 // (1 pad, 2 fingers); per-device overrides set below in update_cached_device_info().
 static uint8_t cached_touch_count = 1;
 static uint8_t cached_finger_count = 2;
+// Google Stadia Controller (BT 0x18D1:0x9400, USB CONTROLLER_STADIA). Matched
+// in update_device_info() and reset on every lookup so no other controller is
+// affected. Stadia has no touchpad, no IMU, no paddles — the feature report
+// masks below are trimmed to its real buttons.
+static bool cached_is_stadia = false;
 static controller_layout_t cached_layout = LAYOUT_UNKNOWN;  // last native layout (for feature refresh)
 static int16_t last_dev_addr = -1;  // Track connected device for auto feature report
 
@@ -102,16 +107,33 @@ static inline int16_t convert_trigger_to_s16(uint8_t value)
     return ((int16_t)value * 32767) / 255;
 }
 
+// Stadia-only trigger conversion: SDL3's SInput driver expects the trigger
+// axes to span signed 16-bit -32768 (rest) .. 32767 (full pull). The generic
+// helper maps 0..255 onto 0..32767, so a resting trigger (0) lands mid-range
+// and Steam shows it as ~50% pulled. value 0 -> -32768, 255 -> 32767.
+static inline int16_t convert_trigger_to_s16_stadia(uint8_t value)
+{
+    return (int16_t)((int32_t)value * 257 - 32768);
+}
+
 // Convert Joypad buttons to SInput button mask (32 buttons)
 static uint32_t convert_buttons(uint32_t buttons)
 {
     uint32_t sinput_buttons = 0;
 
     // Face buttons (Byte 0)
-    if (buttons & JP_BUTTON_B1) sinput_buttons |= SINPUT_MASK_SOUTH;   // Cross/A
-    if (buttons & JP_BUTTON_B2) sinput_buttons |= SINPUT_MASK_EAST;    // Circle/B
-    if (buttons & JP_BUTTON_B3) sinput_buttons |= SINPUT_MASK_WEST;    // Square/X
-    if (buttons & JP_BUTTON_B4) sinput_buttons |= SINPUT_MASK_NORTH;   // Triangle/Y
+    if (cached_is_stadia) {
+        // Stadia: SDL3 South/East/West/North bit order — A, B, X, Y at bits 0-3.
+        if (buttons & JP_BUTTON_B1) sinput_buttons |= (1U << 0);  // A  (South)
+        if (buttons & JP_BUTTON_B2) sinput_buttons |= (1U << 1);  // B  (East)
+        if (buttons & JP_BUTTON_B3) sinput_buttons |= (1U << 2);  // X  (West)
+        if (buttons & JP_BUTTON_B4) sinput_buttons |= (1U << 3);  // Y  (North)
+    } else {
+        if (buttons & JP_BUTTON_B1) sinput_buttons |= SINPUT_MASK_SOUTH;   // Cross/A
+        if (buttons & JP_BUTTON_B2) sinput_buttons |= SINPUT_MASK_EAST;    // Circle/B
+        if (buttons & JP_BUTTON_B3) sinput_buttons |= SINPUT_MASK_WEST;    // Square/X
+        if (buttons & JP_BUTTON_B4) sinput_buttons |= SINPUT_MASK_NORTH;   // Triangle/Y
+    }
 
     // D-pad (Byte 0)
     if (buttons & JP_BUTTON_DU) sinput_buttons |= SINPUT_MASK_DU;
@@ -122,8 +144,12 @@ static uint32_t convert_buttons(uint32_t buttons)
     // Shoulders and triggers (Byte 1)
     if (buttons & JP_BUTTON_L1) sinput_buttons |= SINPUT_MASK_L1;
     if (buttons & JP_BUTTON_R1) sinput_buttons |= SINPUT_MASK_R1;
-    if (buttons & JP_BUTTON_L2) sinput_buttons |= SINPUT_MASK_L2;
-    if (buttons & JP_BUTTON_R2) sinput_buttons |= SINPUT_MASK_R2;
+    if (!cached_is_stadia) {
+        // Stadia: triggers report purely via analog lt/rt — no digital
+        // dual-stage click bits (that made Steam fire M2/M3 on pull).
+        if (buttons & JP_BUTTON_L2) sinput_buttons |= SINPUT_MASK_L2;
+        if (buttons & JP_BUTTON_R2) sinput_buttons |= SINPUT_MASK_R2;
+    }
 
     // Stick clicks (Byte 1)
     if (buttons & JP_BUTTON_L3) sinput_buttons |= SINPUT_MASK_L3;
@@ -198,6 +224,39 @@ static void update_device_info(uint8_t dev_addr, int8_t instance, input_transpor
     // Reset every call so a prior 2-pad device doesn't leak into the next one.
     cached_touch_count = 1;
     cached_finger_count = 2;
+    cached_is_stadia = false;
+
+    // Google Stadia: match BEFORE any generic layout early-return so a stale
+    // layout can never override it. BT: 0x18D1:0x9400; USB: CONTROLLER_STADIA.
+    // Stadia has no touchpad, no IMU, no paddles — report as Xbox One.
+    {
+        bool is_stadia = false;
+#ifdef ENABLE_BTSTACK
+        if (transport != INPUT_TRANSPORT_USB) {
+            bthid_device_t* bt_dev = bthid_get_device(dev_addr);
+            if (bt_dev && bt_dev->vendor_id == 0x18D1 && bt_dev->product_id == 0x9400) {
+                is_stadia = true;
+            }
+        }
+#endif
+#if (defined(CONFIG_USB_HOST) || defined(CONFIG_USB)) && !defined(DISABLE_USB_HOST)
+        if (transport == INPUT_TRANSPORT_USB) {
+            if (hid_get_ctrl_type(dev_addr, instance) == CONTROLLER_STADIA) {
+                is_stadia = true;
+            }
+        }
+#endif
+        if (is_stadia) {
+            cached_is_stadia = true;
+            cached_gamepad_type = SINPUT_TYPE_XBOXONE;
+            cached_face_style = SINPUT_FACE_XBOX;
+            cached_has_motion = false;
+            cached_has_touch = false;
+            cached_touch_count = 0;
+            cached_finger_count = 0;
+            return;
+        }
+    }
 
     // Native controllers: determine face style from layout
     if (transport == INPUT_TRANSPORT_NATIVE && layout != LAYOUT_UNKNOWN) {
@@ -459,6 +518,7 @@ static bool sinput_mode_send_report(uint8_t player_index,
 
     // Update device face style from connected controller
     uint8_t prev_type = cached_gamepad_type;
+    bool prev_is_stadia = cached_is_stadia;
     cached_layout = event->layout;   // remember for the feature-response refresh
     update_device_info(event->dev_addr, event->instance, event->transport, event->layout);
 
@@ -467,12 +527,19 @@ static bool sinput_mode_send_report(uint8_t player_index,
     bool prev_touch = cached_has_touch;
     cached_has_motion = event->has_motion;
     cached_has_touch = event->has_touch;
+    if (cached_is_stadia) {
+        // Stadia has no IMU and no touchpad — the detection above forced these
+        // false, but the event copy would undo that. Re-assert.
+        cached_has_motion = false;
+        cached_has_touch = false;
+    }
 
     // Send feature report when device changes (new address, different type,
     // or capability change). BT controllers reuse conn_index slots, so
     // address alone is not sufficient to detect a new device.
     if (event->dev_addr != last_dev_addr ||
         cached_gamepad_type != prev_type ||
+        cached_is_stadia != prev_is_stadia ||
         cached_has_motion != prev_motion ||
         cached_has_touch != prev_touch) {
         last_dev_addr = event->dev_addr;
@@ -493,9 +560,16 @@ static bool sinput_mode_send_report(uint8_t player_index,
     sinput_report.rx = convert_axis_to_s16(profile_out->right_x);
     sinput_report.ry = convert_axis_to_s16(profile_out->right_y);
 
-    // Convert triggers (8-bit 0-255 → 16-bit 0-32767)
-    sinput_report.lt = convert_trigger_to_s16(profile_out->l2_analog);
-    sinput_report.rt = convert_trigger_to_s16(profile_out->r2_analog);
+    // Convert triggers (8-bit 0-255 → 16-bit)
+    // Stadia: signed range -32768 (rest) .. 32767 (full pull); everything
+    // else keeps the 0..32767 mapping.
+    if (cached_is_stadia) {
+        sinput_report.lt = convert_trigger_to_s16_stadia(profile_out->l2_analog);
+        sinput_report.rt = convert_trigger_to_s16_stadia(profile_out->r2_analog);
+    } else {
+        sinput_report.lt = convert_trigger_to_s16(profile_out->l2_analog);
+        sinput_report.rt = convert_trigger_to_s16(profile_out->r2_analog);
+    }
 
     // IMU timestamp (microseconds since boot)
     sinput_report.imu_timestamp = platform_time_us();
@@ -765,7 +839,8 @@ uint16_t sinput_build_feature_response(uint8_t feature_response[63])
     // Capability flags 2: bit 0=touchpad, bit 1=RGB LED, bit 2=is_handheld
     // SDL3 gates touchpad processing on bit 0 — touchpad_count at byte 16 is
     // ignored without it.
-    f[3] = 0x02;  // bit 1 = RGB LED always
+    // Stadia: no touchpad and no RGB LED — advertise neither (0x00).
+    f[3] = cached_is_stadia ? 0x00 : 0x02;  // non-Stadia: bit 1 = RGB LED always
     if (cached_has_touch) {
         f[3] |= 0x01;  // bit 0 = touchpad supported
     }
@@ -800,11 +875,16 @@ uint16_t sinput_build_feature_response(uint8_t feature_response[63])
     // Byte 0: EAST|SOUTH|NORTH|WEST|DU|DD|DL|DR = all 8 bits
     f[12] = 0xFF;
     // Byte 1: L3|R3|L1|R1|L2|R2|L_PADDLE1|R_PADDLE1 = all 8 bits
-    f[13] = 0xFF;
+    // Stadia: keep only L3|R3|L1|R1 (0x0F) — clears digital L2/R2 (triggers
+    // report via analog lt/rt only) and the nonexistent paddles.
+    f[13] = cached_is_stadia ? 0x0F : 0xFF;
     // Byte 2: START|BACK|GUIDE|CAPTURE = lower 4 bits
+    // (Stadia: already clears the unused lower paddles and touchpad clicks.)
     f[14] = 0x0F;
     // Byte 3: MISC4 (mute/assistant) + MISC5
-    f[15] = 0x06;
+    // Stadia: MISC4 only — Google Assistant is JP_BUTTON_A3 -> SINPUT_MASK_MISC4;
+    // the pad uses no JP_BUTTON_A4, so clear MISC5.
+    f[15] = cached_is_stadia ? 0x02 : 0x06;
 
     // Touchpad — count is device-driven: SC2 has two separate pads (left+right),
     // DualSense has one pad with two fingers. SDL exposes exactly touchpad_count
@@ -864,13 +944,20 @@ void sinput_report_build_from_event(sinput_report_t* out, const input_event_t* e
     out->report_id = SINPUT_REPORT_ID_INPUT;
 
     uint8_t prev_type = cached_gamepad_type;
+    bool prev_is_stadia = cached_is_stadia;
     bool prev_motion = cached_has_motion;
     bool prev_touch = cached_has_touch;
     cached_layout = event->layout;
     update_device_info(event->dev_addr, event->instance, event->transport, event->layout);
     cached_has_motion = event->has_motion;
     cached_has_touch = event->has_touch;
+    if (cached_is_stadia) {
+        // Stadia has no IMU and no touchpad — re-assert after the event copy.
+        cached_has_motion = false;
+        cached_has_touch = false;
+    }
     if (event->dev_addr != last_dev_addr || cached_gamepad_type != prev_type ||
+        cached_is_stadia != prev_is_stadia ||
         cached_has_motion != prev_motion || cached_has_touch != prev_touch) {
         last_dev_addr = event->dev_addr;
         feature_request_pending = true;
@@ -886,8 +973,14 @@ void sinput_report_build_from_event(sinput_report_t* out, const input_event_t* e
     out->ly = convert_axis_to_s16(event->analog[ANALOG_LY]);
     out->rx = convert_axis_to_s16(event->analog[ANALOG_RX]);
     out->ry = convert_axis_to_s16(event->analog[ANALOG_RY]);
-    out->lt = convert_trigger_to_s16(event->analog[ANALOG_L2]);
-    out->rt = convert_trigger_to_s16(event->analog[ANALOG_R2]);
+    // Stadia: signed trigger range (-32768 rest .. 32767 full pull).
+    if (cached_is_stadia) {
+        out->lt = convert_trigger_to_s16_stadia(event->analog[ANALOG_L2]);
+        out->rt = convert_trigger_to_s16_stadia(event->analog[ANALOG_R2]);
+    } else {
+        out->lt = convert_trigger_to_s16(event->analog[ANALOG_L2]);
+        out->rt = convert_trigger_to_s16(event->analog[ANALOG_R2]);
+    }
 
     out->imu_timestamp = platform_time_us();
     if (event->has_motion) {
