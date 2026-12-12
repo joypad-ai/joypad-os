@@ -45,10 +45,15 @@
 
 // Button masks (32-bit across 4 bytes)
 // Byte 0: Face buttons and D-pad
-#define SINPUT_MASK_EAST        (1U <<  0)  // B2/Circle/B
-#define SINPUT_MASK_SOUTH       (1U <<  1)  // B1/Cross/A
-#define SINPUT_MASK_NORTH       (1U <<  2)  // B4/Triangle/Y
-#define SINPUT_MASK_WEST        (1U <<  3)  // B3/Square/X
+// Face order follows SDL3's positional packing: the SInput driver assigns
+// byte-0 bits 0-3 to contiguous SDL_GAMEPAD_BUTTON indices SOUTH, EAST,
+// WEST, NORTH (SDL_GAMEPAD_BUTTON_SOUTH == 0), so bit0 must be A/South.
+// (SDL's SINPUT_BUTTON_IDX_* constants name a different order but are never
+// used for button packing — only the D-pad indices are.)
+#define SINPUT_MASK_SOUTH       (1U <<  0)  // B1/Cross/A
+#define SINPUT_MASK_EAST        (1U <<  1)  // B2/Circle/B
+#define SINPUT_MASK_WEST        (1U <<  2)  // B3/Square/X
+#define SINPUT_MASK_NORTH       (1U <<  3)  // B4/Triangle/Y
 #define SINPUT_MASK_DU          (1U <<  4)  // D-pad Up
 #define SINPUT_MASK_DD          (1U <<  5)  // D-pad Down
 #define SINPUT_MASK_DL          (1U <<  6)  // D-pad Left
@@ -109,8 +114,8 @@ typedef struct __attribute__((packed)) {
     int16_t  ly;                // Left stick Y
     int16_t  rx;                // Right stick X
     int16_t  ry;                // Right stick Y
-    int16_t  lt;                // Left trigger (0 to 32767)
-    int16_t  rt;                // Right trigger (0 to 32767)
+    int16_t  lt;                // Left trigger (-32768 rest to 32767 full pull)
+    int16_t  rt;                // Right trigger (-32768 rest to 32767 full pull)
     uint32_t imu_timestamp;     // IMU timestamp in microseconds
     int16_t  accel_x;           // Accelerometer X
     int16_t  accel_y;           // Accelerometer Y

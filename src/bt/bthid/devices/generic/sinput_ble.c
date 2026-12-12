@@ -112,9 +112,9 @@ static void sinput_ble_process_report(bthid_device_t* device, const uint8_t* dat
     ev->analog[ANALOG_LY] = (uint8_t)((rpt.ly / 256) + 128);
     ev->analog[ANALOG_RX] = (uint8_t)((rpt.rx / 256) + 128);
     ev->analog[ANALOG_RY] = (uint8_t)((rpt.ry / 256) + 128);
-    // 16-bit triggers (0..32767) → 8-bit (0..255)
-    ev->analog[ANALOG_L2] = (uint8_t)(((int32_t)rpt.lt * 255) / 32767);
-    ev->analog[ANALOG_R2] = (uint8_t)(((int32_t)rpt.rt * 255) / 32767);
+    // Signed 16-bit triggers (-32768..32767) → 8-bit (0..255)
+    ev->analog[ANALOG_L2] = (uint8_t)((((int32_t)rpt.lt + 32768) * 255) / 65535);
+    ev->analog[ANALOG_R2] = (uint8_t)((((int32_t)rpt.rt + 32768) * 255) / 65535);
 
     ev->has_motion = sd->has_motion;
     // SInput device frame -> canonical SDL frame: (-rawX, +rawZ, -rawY). Twin of
