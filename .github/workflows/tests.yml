@@ -1,0 +1,45 @@
+name: Host Tests
+
+# Host-side unit tests for the protocol/conversion engines under tests/.
+# These compile and run in seconds, so unlike the build workflow (which only
+# triggers on PRs against main) they run on every PR regardless of base —
+# stacked feature branches need the same guards.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# One in-flight run per PR — a new push supersedes the previous test run.
+concurrency:
+  group: tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # switch2_proto pulls rijndael.c from the pico-sdk submodule
+          submodules: recursive
+
+      - name: SInput button/trigger conversions
+        run: |
+          cc -std=c11 -Wall -Isrc tests/sinput_conv/test_sinput_conv.c -o /tmp/test_sinput_conv
+          /tmp/test_sinput_conv
+
+      - name: Joy-Con merge
+        run: |
+          gcc -std=c11 -Wall -Wno-unused-function tests/joycon_merge/test_joycon_merge.c -o /tmp/test_joycon_merge
+          /tmp/test_joycon_merge
+
+      - name: Switch 2 BLE protocol
+        run: |
+          cc -std=c11 -Wall -Isrc -Isrc/bt/switch2_ble -Isrc/lib/pico-sdk/lib/btstack/3rd-party/rijndael \
+            tests/switch2_proto/test_switch2_proto.c src/bt/switch2_ble/switch2_proto.c \
+            src/lib/pico-sdk/lib/btstack/3rd-party/rijndael/rijndael.c -o /tmp/test_switch2_proto
+          /tmp/test_switch2_proto
