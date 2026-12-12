@@ -132,9 +132,9 @@ void process_sinput_host(uint8_t dev_addr, uint8_t instance, uint8_t const* repo
   uint8_t analog_rx = (uint8_t)((rpt.rx / 256) + 128);
   uint8_t analog_ry = (uint8_t)((rpt.ry / 256) + 128);
 
-  // Convert 16-bit triggers (0..32767) to 8-bit (0..255)
-  uint8_t analog_lt = (uint8_t)((rpt.lt * 255) / 32767);
-  uint8_t analog_rt = (uint8_t)((rpt.rt * 255) / 32767);
+  // Convert signed 16-bit triggers (-32768..32767) to 8-bit (0..255)
+  uint8_t analog_lt = (uint8_t)(((int32_t)rpt.lt + 32768) * 255 / 65535);
+  uint8_t analog_rt = (uint8_t)(((int32_t)rpt.rt + 32768) * 255 / 65535);
 
   // Ensure non-zero analog values for stick axes
   ensureAllNonZero(&analog_lx, &analog_ly, &analog_rx, &analog_ry);

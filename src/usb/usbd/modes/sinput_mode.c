@@ -101,17 +101,13 @@ static inline int16_t convert_axis_to_s16(uint8_t value)
     return ((int16_t)value - 128) * 256;
 }
 
-// Convert 8-bit trigger (0-255) to 16-bit (0 to 32767)
+// Convert 8-bit trigger (0-255) to SDL3's signed 16-bit trigger axis:
+// -32768 (rest) .. 32767 (full pull).
+// SDL's SInput driver reads triggers with EXTRACTSINT16 and documents
+// "a signed Sint16 range of -32768 to 32767 from the device"
+// (SDL_hidapi_sinput.c). An unsigned 0..32767 mapping puts the rest
+// position at mid-range — Steam shows the trigger ~50% pulled at rest.
 static inline int16_t convert_trigger_to_s16(uint8_t value)
-{
-    return ((int16_t)value * 32767) / 255;
-}
-
-// Stadia-only trigger conversion: SDL3's SInput driver expects the trigger
-// axes to span signed 16-bit -32768 (rest) .. 32767 (full pull). The generic
-// helper maps 0..255 onto 0..32767, so a resting trigger (0) lands mid-range
-// and Steam shows it as ~50% pulled. value 0 -> -32768, 255 -> 32767.
-static inline int16_t convert_trigger_to_s16_stadia(uint8_t value)
 {
     return (int16_t)((int32_t)value * 257 - 32768);
 }
@@ -121,19 +117,12 @@ static uint32_t convert_buttons(uint32_t buttons)
 {
     uint32_t sinput_buttons = 0;
 
-    // Face buttons (Byte 0)
-    if (cached_is_stadia) {
-        // Stadia: SDL3 South/East/West/North bit order — A, B, X, Y at bits 0-3.
-        if (buttons & JP_BUTTON_B1) sinput_buttons |= (1U << 0);  // A  (South)
-        if (buttons & JP_BUTTON_B2) sinput_buttons |= (1U << 1);  // B  (East)
-        if (buttons & JP_BUTTON_B3) sinput_buttons |= (1U << 2);  // X  (West)
-        if (buttons & JP_BUTTON_B4) sinput_buttons |= (1U << 3);  // Y  (North)
-    } else {
-        if (buttons & JP_BUTTON_B1) sinput_buttons |= SINPUT_MASK_SOUTH;   // Cross/A
-        if (buttons & JP_BUTTON_B2) sinput_buttons |= SINPUT_MASK_EAST;    // Circle/B
-        if (buttons & JP_BUTTON_B3) sinput_buttons |= SINPUT_MASK_WEST;    // Square/X
-        if (buttons & JP_BUTTON_B4) sinput_buttons |= SINPUT_MASK_NORTH;   // Triangle/Y
-    }
+    // Face buttons (Byte 0) — SDL3 packs byte-0 bits 0-3 positionally onto
+    // SDL_GAMEPAD_BUTTON SOUTH/EAST/WEST/NORTH (SOUTH == 0), so bit0 = A.
+    if (buttons & JP_BUTTON_B1) sinput_buttons |= SINPUT_MASK_SOUTH;   // Cross/A
+    if (buttons & JP_BUTTON_B2) sinput_buttons |= SINPUT_MASK_EAST;    // Circle/B
+    if (buttons & JP_BUTTON_B3) sinput_buttons |= SINPUT_MASK_WEST;    // Square/X
+    if (buttons & JP_BUTTON_B4) sinput_buttons |= SINPUT_MASK_NORTH;   // Triangle/Y
 
     // D-pad (Byte 0)
     if (buttons & JP_BUTTON_DU) sinput_buttons |= SINPUT_MASK_DU;
@@ -560,16 +549,9 @@ static bool sinput_mode_send_report(uint8_t player_index,
     sinput_report.rx = convert_axis_to_s16(profile_out->right_x);
     sinput_report.ry = convert_axis_to_s16(profile_out->right_y);
 
-    // Convert triggers (8-bit 0-255 → 16-bit)
-    // Stadia: signed range -32768 (rest) .. 32767 (full pull); everything
-    // else keeps the 0..32767 mapping.
-    if (cached_is_stadia) {
-        sinput_report.lt = convert_trigger_to_s16_stadia(profile_out->l2_analog);
-        sinput_report.rt = convert_trigger_to_s16_stadia(profile_out->r2_analog);
-    } else {
-        sinput_report.lt = convert_trigger_to_s16(profile_out->l2_analog);
-        sinput_report.rt = convert_trigger_to_s16(profile_out->r2_analog);
-    }
+    // Convert triggers (8-bit 0-255 → signed 16-bit, -32768 rest .. 32767 full pull)
+    sinput_report.lt = convert_trigger_to_s16(profile_out->l2_analog);
+    sinput_report.rt = convert_trigger_to_s16(profile_out->r2_analog);
 
     // IMU timestamp (microseconds since boot)
     sinput_report.imu_timestamp = platform_time_us();
@@ -872,7 +854,7 @@ uint16_t sinput_build_feature_response(uint8_t feature_response[63])
     }
 
     // Button usage masks: which buttons are active per byte
-    // Byte 0: EAST|SOUTH|NORTH|WEST|DU|DD|DL|DR = all 8 bits
+    // Byte 0: SOUTH|EAST|WEST|NORTH|DU|DD|DL|DR = all 8 bits
     f[12] = 0xFF;
     // Byte 1: L3|R3|L1|R1|L2|R2|L_PADDLE1|R_PADDLE1 = all 8 bits
     // Stadia: keep only L3|R3|L1|R1 (0x0F) — clears digital L2/R2 (triggers
@@ -973,14 +955,8 @@ void sinput_report_build_from_event(sinput_report_t* out, const input_event_t* e
     out->ly = convert_axis_to_s16(event->analog[ANALOG_LY]);
     out->rx = convert_axis_to_s16(event->analog[ANALOG_RX]);
     out->ry = convert_axis_to_s16(event->analog[ANALOG_RY]);
-    // Stadia: signed trigger range (-32768 rest .. 32767 full pull).
-    if (cached_is_stadia) {
-        out->lt = convert_trigger_to_s16_stadia(event->analog[ANALOG_L2]);
-        out->rt = convert_trigger_to_s16_stadia(event->analog[ANALOG_R2]);
-    } else {
-        out->lt = convert_trigger_to_s16(event->analog[ANALOG_L2]);
-        out->rt = convert_trigger_to_s16(event->analog[ANALOG_R2]);
-    }
+    out->lt = convert_trigger_to_s16(event->analog[ANALOG_L2]);
+    out->rt = convert_trigger_to_s16(event->analog[ANALOG_R2]);
 
     out->imu_timestamp = platform_time_us();
     if (event->has_motion) {
