@@ -45,10 +45,14 @@
 
 // Button masks (32-bit across 4 bytes)
 // Byte 0: Face buttons and D-pad
-#define SINPUT_MASK_EAST        (1U <<  0)  // B2/Circle/B
-#define SINPUT_MASK_SOUTH       (1U <<  1)  // B1/Cross/A
-#define SINPUT_MASK_NORTH       (1U <<  2)  // B4/Triangle/Y
-#define SINPUT_MASK_WEST        (1U <<  3)  // B3/Square/X
+// Face order is South, East, West, North. SDL's SINPUT_BUTTON_IDX_* defines
+// list East first, but those are unused: its mapping string assigns the first
+// four buttons a, b, x, y (SDL_SInputStylesMapExtraction), and HOJA and
+// GP2040-CE send South first.
+#define SINPUT_MASK_SOUTH       (1U <<  0)  // B1/Cross/A
+#define SINPUT_MASK_EAST        (1U <<  1)  // B2/Circle/B
+#define SINPUT_MASK_WEST        (1U <<  2)  // B3/Square/X
+#define SINPUT_MASK_NORTH       (1U <<  3)  // B4/Triangle/Y
 #define SINPUT_MASK_DU          (1U <<  4)  // D-pad Up
 #define SINPUT_MASK_DD          (1U <<  5)  // D-pad Down
 #define SINPUT_MASK_DL          (1U <<  6)  // D-pad Left
