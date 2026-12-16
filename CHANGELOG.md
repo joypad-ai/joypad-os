@@ -84,6 +84,9 @@ outputs carry input.
   a face button on these pads; plus a generic-parser spillover net so a >12th button is never
   dropped on any controller.
 - **Joy-Con merge with per-event field ownership**, so paired halves stop fighting over axes.
+- **Xbox Adaptive Joystick (045E:0B1A) is named correctly.** It already worked through the
+  generic GIP path, but showed up as "Xbox One" in device info, the web config and the CDC logs.
+  Naming only; buttons and stick are unchanged.
 
 #### Dual-RP2040 remapper (remapper_v7)
 - **Relay-free B-side flashing**: chip A auto-flashes chip B's image over SWD on boot
@@ -268,6 +271,15 @@ outputs carry input.
 #### Web config
 - **Virtual mouse/keyboard never appeared as Input Test sources**, and **mouse-pad drags never
   sent** (the pointer-capture gate swallowed every move) — both fixed.
+
+#### SInput
+- **Face buttons are sent South, East, West, North.** Earlier firmware sent East first, so SDL
+  (which maps the first four SInput buttons to a, b, x, y) saw A/B and X/Y swapped. This covers
+  SInput output over USB and BLE, and reading SInput pads over USB and BLE.
+  **Update both ends together:** a JoypadOS SInput controller and a JoypadOS adapter reading it
+  must be on the same side of this change, or A/B and X/Y swap between them. The
+  [joypad.ai](https://joypad.ai) controller tester reads the new order, so an adapter on 2.4.0
+  or older shows those buttons swapped there until it is updated.
 
 ### Changed
 
