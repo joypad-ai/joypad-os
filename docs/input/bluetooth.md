@@ -35,6 +35,8 @@ Classic BT controllers (DualShock 3/4, DualSense, Switch Pro, Wii U Pro) require
 | NSO GameCube | Supported |
 | Xbox One / Series (BT mode) | Supported |
 | Google Stadia | Supported |
+| Steam Controller 2 (Bluetooth mode) | Supported (with rumble, trackpads) |
+| Steam Controller (original, BLE firmware) | Supported |
 | Generic BT HID | Basic support |
 
 ### BLE Only (ESP32-S3 / nRF52840)
@@ -44,6 +46,8 @@ Classic BT controllers (DualShock 3/4, DualSense, Switch Pro, Wii U Pro) require
 | Xbox One / Series (BLE mode) | Supported |
 | 8BitDo controllers (BLE mode) | Supported |
 | Switch 2 Pro (BLE) | Supported |
+| Steam Controller 2 (Bluetooth mode) | Supported (with rumble, trackpads) |
+| Steam Controller (original, BLE firmware) | Supported |
 | Generic BLE HID gamepads | Supported |
 
 ## Bluetooth Dongles

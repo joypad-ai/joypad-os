@@ -59,6 +59,15 @@ Complete list of supported input devices for Joypad OS adapters.
 - Turbo functionality
 - Mode switching
 
+### Valve Controllers
+- **Steam Controller (original, 2015)** - Wired USB or through its wireless USB dongle
+- **Steam Controller 2** - Wired USB or through its USB puck
+
+**Features:**
+- The adapter switches off the controller's keyboard/mouse ("lizard") mode, so it reports as a gamepad
+- Original: analog stick, analog triggers, back grips (L4/R4). Clicking the left trackpad is the D-pad; the right trackpad is the right stick. No rumble.
+- Steam Controller 2: both sticks, analog triggers, D-pad, four back paddles (L4/L5/R4/R5), rumble feedback
+
 ### Other Supported Controllers
 - **Logitech Wingman Action Pad** - Classic PC gamepad
 - **Sega Astrocity Mini Controller** - Arcade stick
@@ -137,6 +146,8 @@ Bluetooth controllers connect via USB Bluetooth dongles on RP2040 boards, or via
 | NSO GameCube | Supported |
 | Xbox One / Series (BT mode) | Supported |
 | Google Stadia | Supported |
+| Steam Controller 2 (Bluetooth mode) | Supported (with rumble, trackpads) |
+| Steam Controller (original, BLE firmware) | Supported |
 | Generic BT HID | Basic support |
 
 ### BLE Only (ESP32-S3 / nRF52840)
@@ -146,6 +157,8 @@ Bluetooth controllers connect via USB Bluetooth dongles on RP2040 boards, or via
 | Xbox One / Series (BLE mode) | Supported |
 | 8BitDo controllers (BLE mode) | Supported |
 | Switch 2 Pro (BLE) | Supported |
+| Steam Controller 2 (Bluetooth mode) | Supported (with rumble, trackpads) |
+| Steam Controller (original, BLE firmware) | Supported |
 | Generic BLE HID gamepads | Supported |
 
 Classic BT controllers (DS3, DS4, DualSense, Switch Pro, Wii U Pro) require the Pico W or a USB BT dongle.
