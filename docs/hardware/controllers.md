@@ -59,6 +59,15 @@ Complete list of supported input devices for Joypad OS adapters.
 - Turbo functionality
 - Mode switching
 
+### Valve Controllers
+- **Steam Controller (original, 2015)** - Wired USB or through its wireless USB dongle
+- **Steam Controller 2** - Wired USB or through its USB puck
+
+**Features:**
+- The adapter switches off the controller's keyboard/mouse ("lizard") mode, so it reports as a gamepad
+- Original: analog stick, analog triggers, back grips (L4/R4). Clicking the left trackpad is the D-pad; the right trackpad is the right stick. No rumble.
+- Steam Controller 2: both sticks, analog triggers, D-pad, four back paddles (L4/L5/R4/R5), rumble feedback
+
 ### Other Supported Controllers
 - **Logitech Wingman Action Pad** - Classic PC gamepad
 - **Sega Astrocity Mini Controller** - Arcade stick

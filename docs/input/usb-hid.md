@@ -42,6 +42,8 @@ Registered controller types:
 | Raphnet PCE | `raphnet_pce` | `vendors/raphnet/` |
 | Sidewinder DualStrike | `ms_sidewinder_dualstrike` | `vendors/microsoft/` |
 | Sidewinder Commander | `ms_sidewinder_commander` | `vendors/microsoft/` |
+| Steam Controller (original) | `steam_controller` | `vendors/valve/` |
+| Steam Controller 2 | `steam_controller_2` | `vendors/valve/` |
 | DragonRise | `dragonrise` | `vendors/dragonrise/` |
 | Generic SInput | `sinput` | (built-in) |
 | Generic DInput | `dinput` | (built-in) |
