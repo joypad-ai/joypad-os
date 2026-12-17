@@ -8,6 +8,7 @@
 #include <stdio.h>
 
 #ifdef USE_BOOTSEL_BUTTON
+#include "pico/multicore.h"
 #include "hardware/sync.h"
 #include "hardware/structs/ioqspi.h"
 #include "hardware/structs/sio.h"
@@ -49,6 +50,17 @@ static bool __no_inline_not_in_flash_func(get_bootsel_button)(void)
 {
     const uint CS_PIN_INDEX = 1;
 
+    // Pause the other core if it opted into flash lockout, otherwise floating
+    // QSPI_SS causes an XIP HardFault whenever Core 1 misses flash cache.
+    bool lockout = false;
+#ifndef CONFIG_NO_FLASH_LOCKOUT
+    uint other_core = 1u - get_core_num();
+    if (multicore_lockout_victim_is_initialized(other_core)) {
+        multicore_lockout_start_blocking();
+        lockout = true;
+    }
+#endif
+
     // Disable interrupts - we can't access flash during this
     uint32_t flags = save_and_disable_interrupts();
 
@@ -77,9 +89,17 @@ static bool __no_inline_not_in_flash_func(get_bootsel_button)(void)
 
     restore_interrupts(flags);
 
+#ifndef CONFIG_NO_FLASH_LOCKOUT
+    if (lockout) {
+        multicore_lockout_end_blocking();
+    }
+#endif
+
     return button_state;
 }
 #endif
+
+__attribute__((weak)) bool button_bootsel_read_safe(void) { return true; }
 
 // Read debounced button state (active low - pressed = GPIO low)
 static bool read_button_debounced(void)
@@ -169,12 +189,13 @@ button_event_t button_task(void)
     // Read button state (throttled for BOOTSEL to limit QSPI disruption)
     static bool pressed = false;
 #ifdef USE_BOOTSEL_BUTTON
-    // BOOTSEL reads disable interrupts + flash for ~8µs each.
-    // Throttle to 20Hz to avoid thousands of disruptions per second.
+    // BOOTSEL reads disable interrupts + flash and freeze the other core for
+    // tens of µs each. Throttle to 20Hz, and only read when the output says a
+    // Core 1 freeze can't land on a console transaction.
     {
         static uint32_t last_read = 0;
         uint32_t now = to_ms_since_boot(get_absolute_time());
-        if (now - last_read >= 50) {
+        if (now - last_read >= 50 && button_bootsel_read_safe()) {
             last_read = now;
             pressed = read_button_debounced();
         }

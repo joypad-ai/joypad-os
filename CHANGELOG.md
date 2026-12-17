@@ -60,6 +60,14 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+#### GameCube output (bt2gc and other BOOTSEL-button apps)
+- 🔴 **The console dropped the pad as "disconnected" mid-play.** Reading the BOOTSEL button
+  floats the flash chip select while Core 1 keeps answering joybus polls — a Core 1 flash fetch
+  in that window faults, and the console loses the pad. The read now locks Core 1 out first, and
+  only when the bus is idle: right after a reply, never between a poll and its answer, so the
+  freeze can't make a reply late or truncated either. Verified with a Switch Pro controller over
+  Bluetooth on a Wii.
+
 #### BLE host (central)
 - 🔴 **The central could go permanently deaf after one failed reconnect.** The BLE connect
   timeout only fires while the state is `CONNECTING`, and the idle safety net that resumes

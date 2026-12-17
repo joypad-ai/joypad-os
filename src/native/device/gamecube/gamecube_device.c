@@ -17,7 +17,9 @@
 #include "core/services/players/manager.h"
 #include "core/services/codes/codes.h"
 #include "core/router/router.h"
+#include "core/services/button/button.h"
 #include "platform/platform.h"
+#include "hardware/structs/timer.h"
 
 // Declaration of global variables
 GamecubeConsole gc;
@@ -85,6 +87,7 @@ extern void GamecubeConsole_SetMode(GamecubeConsole* console, GamecubeMode mode)
 uint8_t hid_to_gc_key[256] = {[0 ... 255] = GC_KEY_NOT_FOUND};
 uint8_t gc_last_rumble = 0;
 uint8_t gc_kb_counter = 0;
+static volatile uint32_t gc_last_reply_us = 0;  // Core 1 -> button_bootsel_read_safe()
 
 // ============================================================================
 // KEYBOARD MODE ACTIVATION CHORD
@@ -413,11 +416,26 @@ void __not_in_flash_func(core1_task)(void)
       GamecubeConsole_SendReport(&gc, &packed_report);
     }
 
+    gc_last_reply_us = timer_hw->timerawl;  // register read: RAM-safe on Core 1
+
     gc_kb_counter++;
     gc_kb_counter &= 15;
 
     update_output();
   }
+}
+
+// A BOOTSEL read (button.c) freezes Core 1 for tens of µs via multicore
+// lockout. Landing between a poll and our reply makes the reply late or
+// truncated, and the GameCube/Wii eventually drops the pad as disconnected.
+// The reply is fully queued in the PIO FIFO once SendReport returns, and the
+// next poll is ≥1 ms away, so only allow the read just after a reply — or when
+// the console isn't polling at all.
+bool button_bootsel_read_safe(void)
+{
+  if (gc_config_mode) return true;  // USB/config mode: joybus not running
+  uint32_t since = timer_hw->timerawl - gc_last_reply_us;
+  return since < 300 || since > 100000;
 }
 
 // ============================================================================
