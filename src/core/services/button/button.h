@@ -59,4 +59,9 @@ bool button_is_pressed(void);
 // Get time button has been held (0 if not pressed)
 uint32_t button_held_ms(void);
 
+// BOOTSEL reads freeze the other core (multicore lockout). An output with a
+// timing-critical Core 1 overrides this (weak, default true) to say when a
+// freeze is harmless; button_task defers the read until it returns true.
+bool button_bootsel_read_safe(void);
+
 #endif // BUTTON_H
