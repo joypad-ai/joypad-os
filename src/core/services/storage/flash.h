@@ -11,6 +11,7 @@
 #ifndef FLASH_H
 #define FLASH_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 
@@ -175,8 +176,13 @@ typedef struct {
     // so it cannot express "do not bring the peripheral up at all".
     uint8_t ble_output_disabled;
 
-    // Reserved for future global settings (4 bytes)
-    uint8_t reserved[4];
+    // Reserved for future global settings (2 bytes). Carve new fields from the
+    // front of this array, and do not index it from a driver.
+    uint8_t reserved[2];
+
+    // usb2ami platform and mouse dividers, packed by amiga_device.c.
+    // 0 = never saved.
+    uint8_t amiga_settings[2];
 
     // Custom profiles (4 x 56 = 224 bytes)
     custom_profile_t profiles[CUSTOM_PROFILE_MAX_COUNT];
@@ -184,6 +190,7 @@ typedef struct {
 
 // Verify size at compile time
 _Static_assert(sizeof(flash_t) == 256, "flash_t must be exactly 256 bytes");
+_Static_assert(offsetof(flash_t, amiga_settings) == 30, "amiga_settings must not move: shrink reserved[] when adding a field");
 _Static_assert(sizeof(custom_profile_t) == 56, "custom_profile_t must be exactly 56 bytes");
 
 // ============================================================================
