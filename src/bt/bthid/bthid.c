@@ -3,6 +3,7 @@
 
 #include "bthid.h"
 #include "core/input_event.h"
+#include "core/router/router.h"
 #include "bt/transport/bt_transport.h"
 #include "devices/generic/bthid_gamepad.h"
 #include "devices/vendors/sony/ds3_bt.h"
@@ -101,6 +102,8 @@ void bthid_task(void)
             }
         }
     }
+
+    router_turbo_task(true);
 }
 
 // ============================================================================
