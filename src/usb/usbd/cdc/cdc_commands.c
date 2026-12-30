@@ -2748,7 +2748,8 @@ static void cmd_settings_get(const char* json)
     if (s) {
         snprintf(response_buf, sizeof(response_buf),
                  "{\"profile\":%d,\"mode\":%d}",
-                 s->active_profile_index,
+                 s->active_profile_index ? s->active_profile_index
+                     : s->builtin_profile_plus1 ? s->builtin_profile_plus1 - 1 : 0,
                  s->usb_output_mode);
     } else {
         snprintf(response_buf, sizeof(response_buf),

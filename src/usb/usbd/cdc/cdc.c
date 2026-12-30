@@ -157,7 +157,8 @@ static void cdc_process_command(const char* cmd)
             snprintf(response, sizeof(response),
                      "Flash: magic=0x%08X, profile=%d, usb_mode=%d\r\n",
                      (unsigned int)flash_data.magic,
-                     flash_data.active_profile_index,
+                     flash_data.active_profile_index ? flash_data.active_profile_index
+                         : flash_data.builtin_profile_plus1 ? flash_data.builtin_profile_plus1 - 1 : 0,
                      flash_data.usb_output_mode);
             cdc_data_write_str(response);
         } else {
