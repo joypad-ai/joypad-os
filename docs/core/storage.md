@@ -12,7 +12,8 @@ The `flash_t` structure (256 bytes, exactly one flash page) holds:
 |-------|------|-------------|
 | `magic` | 4B | Validation magic (0x47435052 = "GCPR") |
 | `sequence` | 4B | Monotonic sequence number (higher = newer, 0xFFFFFFFF = empty) |
-| `active_profile_index` | 1B | Currently selected profile (0 = default, 1-4 = custom) |
+| `active_profile_index` | 4 bits | Selected custom profile (0 = none, 1-4 = custom) |
+| `builtin_profile_plus1` | 4 bits | Selected built-in profile + 1 (0 = never saved, use the app's default) |
 | `usb_output_mode` | 1B | USB device output mode (HID, XInput, PS3, etc.) |
 | `wiimote_orient_mode` | 1B | Wiimote orientation (Auto/Horizontal/Vertical) |
 | `custom_profile_count` | 1B | Number of custom profiles (0-4) |

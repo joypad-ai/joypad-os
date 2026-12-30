@@ -547,10 +547,10 @@ void profile_cycle_player_prev(output_target_t output, uint8_t player_index)
 uint8_t profile_load_from_flash(output_target_t output, uint8_t default_index)
 {
     flash_t settings;
-    if (flash_load(&settings)) {
+    if (flash_load(&settings) && settings.builtin_profile_plus1) {
         // For now, use single stored index for all outputs
         // TODO: Store per-output indices if needed
-        return settings.active_profile_index;
+        return settings.builtin_profile_plus1 - 1;
     }
     return default_index;
 }
@@ -576,11 +576,13 @@ void profile_save_to_flash(output_target_t output)
 
     // Idempotent: the SELECT + D-pad hotkey re-enters this on every switch,
     // and each flash_save() costs a journal slot.
-    if (settings->active_profile_index == active_index[output]) {
+    // active_profile_index is the custom selection and is not ours to write.
+    uint8_t index = active_index[output];
+    if (index >= BUILTIN_PROFILE_SAVE_MAX || settings->builtin_profile_plus1 == index + 1) {
         return;
     }
 
-    settings->active_profile_index = active_index[output];
+    settings->builtin_profile_plus1 = index + 1;
     flash_save(settings);
 }
 

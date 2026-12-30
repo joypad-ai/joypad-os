@@ -109,6 +109,9 @@ static inline void custom_profile_turbo_set(custom_profile_t* p, uint8_t i, bool
 // 56 bytes but those 8 bytes are reinterpreted, so wipe stale records.
 #define FLASH_SCHEMA_VERSION 2
 
+// Built-in profile indices below this fit in flash_t.builtin_profile_plus1.
+#define BUILTIN_PROFILE_SAVE_MAX 15
+
 // Settings structure stored in flash (256 bytes = 1 flash page)
 // 16 entries fit in one 4KB sector for journaled writes
 typedef struct {
@@ -117,7 +120,11 @@ typedef struct {
     uint32_t sequence;           // Sequence number (higher = newer, 0xFFFFFFFF = empty)
 
     // Global settings (4 bytes)
-    uint8_t active_profile_index; // Currently selected profile (0=default, 1-4=custom)
+    // One byte, two selections. They used to share the whole byte, so saving a
+    // built-in index also selected a custom profile, and vice versa (#217).
+    // The custom selection stays in the low nibble, where old records have it.
+    uint8_t active_profile_index : 4; // Custom profile (0=none, 1-4=custom)
+    uint8_t builtin_profile_plus1 : 4; // Built-in profile + 1 (0=never saved)
     uint8_t usb_output_mode;     // USB device output mode (0=HID, 1=XboxOG, etc.)
     uint8_t wiimote_orient_mode; // Wiimote orientation mode (0=Auto, 1=Horizontal, 2=Vertical)
     uint8_t custom_profile_count; // Number of custom profiles (0-4)
@@ -205,9 +212,6 @@ _Static_assert(sizeof(custom_profile_t) == 56, "custom_profile_t must be exactly
 // BLE_MODE_COUNT has been 3 since BLE_MODE_SINPUT landed.
 //
 // Deliberately NOT checked:
-//   active_profile_index  profile.c round-trips the *built-in* profile index
-//                         through this byte, which is not bounded by the 0-4
-//                         custom range (see #217).
 //   usb_output_mode,      valid range depends on the build, and a settings
 //   wii_mode              record outlives a reflash to a different app.
 //   reserved[]            progressively carved into named fields.
@@ -251,6 +255,18 @@ static inline unsigned flash_sanitize_record(flash_t* s)
     if (fixed) {
         if (s->router_saved)          { s->router_saved = 0;          fixed++; }
         if (s->builtin_disabled_mask) { s->builtin_disabled_mask = 0; fixed++; }
+    }
+
+    // Older firmware kept the built-in index in active_profile_index (#217).
+    // An index past the last custom profile can only be one of those, so move
+    // it. An index that does name a custom profile is ambiguous and is left
+    // alone: that custom profile is what the old firmware was applying.
+    // Not counted in `fixed`: the record is old, not incoherent.
+    if (s->active_profile_index > s->custom_profile_count) {
+        if (!s->builtin_profile_plus1 && s->active_profile_index < BUILTIN_PROFILE_SAVE_MAX) {
+            s->builtin_profile_plus1 = s->active_profile_index + 1;
+        }
+        s->active_profile_index = 0;
     }
 
     return fixed;
