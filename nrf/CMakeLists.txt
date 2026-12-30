@@ -206,6 +206,7 @@ if(APP_TYPE STREQUAL "usb2usb")
         CONFIG_USB2USB=1
         CONFIG_USB=1
         CONFIG_MAX3421=1
+        MAX_DEVICES=7   # floor for this host config; see the universal block below
         PLATFORM_NRF=1
         CONFIG_NO_NEOPIXEL=1
         DISABLE_DISPLAY_SPI=1
@@ -325,6 +326,7 @@ elseif(APP_TYPE STREQUAL "btusb2usb")
         CONFIG_BTUSB2USB=1
         CONFIG_USB=1
         CONFIG_MAX3421=1
+        MAX_DEVICES=7   # floor for this host config; see the universal block below
         BTSTACK_USE_NRF=1
         ENABLE_BTSTACK=1
         PLATFORM_NRF=1
