@@ -46,17 +46,17 @@ static bool __no_inline_not_in_flash_func(read_bootsel_button)(void) {
 #include <stdio.h>
 
 // ============================================================================
-// FLASH STORAGE LAYOUT (uses reserved[] bytes in flash_t)
-// reserved[0] = platform (0=Amiga, 1=C64, 2=Atari ST)
-// reserved[1] = DPI divider for Amiga
-// reserved[2] = DPI divider for C64
-// reserved[3] = DPI divider for Atari ST
+// FLASH STORAGE LAYOUT (flash_t.amiga_settings)
+// [0] bit 7    = saved marker (0 = never saved, use the defaults)
+//     bits 0-1 = platform (0=Amiga, 1=C64, 2=Atari ST)
+//     bits 2-4 = Amiga DPI divider - 1
+// [1] bits 0-2 = C64 DPI divider - 1
+//     bits 3-5 = Atari ST DPI divider - 1
 // ============================================================================
 
-#define FLASH_PLATFORM_IDX  0
-#define FLASH_DPI_AMIGA_IDX 1
-#define FLASH_DPI_C64_IDX   2
-#define FLASH_DPI_ATST_IDX  3
+#define FLASH_AMIGA_SAVED   0x80
+
+_Static_assert(DPI_MIN == 1 && DPI_MAX == 8, "DPI dividers are stored in 3 bits");
 
 // ============================================================================
 // QUADRATURE TABLE
@@ -107,12 +107,13 @@ static void load_settings(void) {
     flash_t* s = flash_get_settings();
     if (!s) return;
 
-    uint8_t p = s->reserved[FLASH_PLATFORM_IDX];
-    if (p < AMIGA_PLATFORM_COUNT) current_platform = (amiga_platform_t)p;
-
-    for (int i = 0; i < AMIGA_PLATFORM_COUNT; i++) {
-        uint8_t d = s->reserved[FLASH_DPI_AMIGA_IDX + i];
-        dpi[i] = (d >= DPI_MIN && d <= DPI_MAX) ? d : DPI_DEFAULT;
+    const uint8_t* a = s->amiga_settings;
+    if (a[0] & FLASH_AMIGA_SAVED) {
+        uint8_t p = a[0] & 0x03;
+        if (p < AMIGA_PLATFORM_COUNT) current_platform = (amiga_platform_t)p;
+        dpi[AMIGA_PLATFORM_AMIGA]    = ((a[0] >> 2) & 0x07) + 1;
+        dpi[AMIGA_PLATFORM_C64]      = (a[1] & 0x07) + 1;
+        dpi[AMIGA_PLATFORM_ATARI_ST] = ((a[1] >> 3) & 0x07) + 1;
     }
 
     printf("[amiga] Loaded — platform=%d dpi=%d/%d/%d\n",
@@ -123,10 +124,10 @@ static void save_settings(void) {
     flash_t* s = flash_get_settings();
     if (!s) return;
 
-    s->reserved[FLASH_PLATFORM_IDX]  = (uint8_t)current_platform;
-    s->reserved[FLASH_DPI_AMIGA_IDX] = dpi[AMIGA_PLATFORM_AMIGA];
-    s->reserved[FLASH_DPI_C64_IDX]   = dpi[AMIGA_PLATFORM_C64];
-    s->reserved[FLASH_DPI_ATST_IDX]  = dpi[AMIGA_PLATFORM_ATARI_ST];
+    s->amiga_settings[0] = (uint8_t)(FLASH_AMIGA_SAVED | current_platform |
+                                     ((dpi[AMIGA_PLATFORM_AMIGA] - 1) << 2));
+    s->amiga_settings[1] = (uint8_t)((dpi[AMIGA_PLATFORM_C64] - 1) |
+                                     ((dpi[AMIGA_PLATFORM_ATARI_ST] - 1) << 3));
 
     flash_save(s);
     printf("[amiga] Saved — platform=%d dpi=%d/%d/%d\n",
