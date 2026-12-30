@@ -21,6 +21,7 @@
 #include "core/input_interface.h"
 #include "core/output_interface.h"
 #include "pad/pad_input.h"
+#include "core/router/router.h"
 #include "core/services/players/manager.h"
 #include "core/services/leds/leds.h"
 #include "core/services/storage/storage.h"
@@ -534,6 +535,8 @@ int main(void)
                 inputs[i]->task();
             }
         }
+
+        router_turbo_task(false);
 
         // Run output interface tasks
         for (uint8_t i = 0; i < output_count; i++) {

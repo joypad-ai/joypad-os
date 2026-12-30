@@ -17,6 +17,7 @@
 #include "core/app_registry.h"
 #include "core/input_interface.h"
 #include "core/output_interface.h"
+#include "core/router/router.h"
 #include "core/services/players/manager.h"
 #include "core/services/leds/leds.h"
 #include "core/services/storage/storage.h"
@@ -189,6 +190,8 @@ void app_main(void)
                 inputs[i]->task();
             }
         }
+
+        router_turbo_task(false);
 
         // Flush CDC streaming data immediately after input polling
         // (don't wait for output task's tud_task_ext call)

@@ -224,6 +224,12 @@ void router_announce_virtual_pad(void);
 // Call from the main loop; it rate-limits itself.
 void router_inject_task(void);
 
+// Keeps a custom profile's turbo pulsing while a pad that only reports on change
+// holds a button. Call with false from the main loop and with true from the
+// Bluetooth task, so a pad's replayed events come from the same context as its
+// real ones (BTstack has its own thread on ESP32 and nRF).
+void router_turbo_task(bool bluetooth);
+
 // Set global d-pad mode (applies to all inputs in router)
 // 0=d-pad, 1=left stick, 2=right stick
 void router_set_dpad_mode(uint8_t mode);

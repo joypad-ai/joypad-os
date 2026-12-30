@@ -1315,9 +1315,109 @@ uint32_t router_ms_since_activity(void) {
     return platform_time_ms() - s_last_activity_ms;
 }
 
+// ----------------------------------------------------------------------------
+// Custom-profile turbo for pads that only report on change
+// ----------------------------------------------------------------------------
+// The turbo gate below runs when an event is submitted. A pad that goes quiet
+// while a button is held (Xbox pads, change-gated HID drivers) would freeze the
+// pulse in whatever phase its last report landed in. So remember the last raw
+// event of every device holding a turbo button, and submit it again each time
+// the phase flips.
+typedef struct {
+    bool active;
+    bool duty_on;               // phase the event was last submitted in
+    bool joined;                // device has been seen holding a player slot
+    input_event_t event;
+} turbo_hold_t;
+static turbo_hold_t turbo_holds[MAX_PLAYERS_PER_OUTPUT];
+
+static inline bool turbo_duty_on(uint8_t rate_ms, uint32_t now) {
+    return !rate_ms || (now % rate_ms) < (rate_ms / 2u);
+}
+
+static uint32_t turbo_button_mask(const custom_profile_t* cp) {
+    uint32_t mask = 0;
+    for (uint8_t i = 0; i < CUSTOM_PROFILE_BUTTON_COUNT; i++)
+        if (custom_profile_turbo_get(cp, i)) mask |= 1u << i;
+    return mask;
+}
+
+static void turbo_hold_track(const input_event_t* event) {
+    // The injected pads are not players and have their own heartbeat.
+    if (event->dev_addr == ROUTER_INJECT_ADDR ||
+        event->dev_addr == ROUTER_INJECT_MOUSE_ADDR ||
+        event->dev_addr == ROUTER_INJECT_KB_ADDR) return;
+
+    turbo_hold_t* slot = NULL;
+    turbo_hold_t* empty = NULL;
+    for (uint8_t i = 0; i < MAX_PLAYERS_PER_OUTPUT; i++) {
+        turbo_hold_t* h = &turbo_holds[i];
+        if (!h->active) {
+            if (!empty) empty = h;
+        } else if (h->event.dev_addr == event->dev_addr &&
+                   h->event.instance == event->instance) {
+            slot = h;
+            break;
+        }
+    }
+
+    const custom_profile_t* cp = flash_get_active_custom_profile();
+    uint8_t rate_ms = cp ? profile_autofire_rate_ms(cp->autofire_rate) : 0;
+    if (!rate_ms || !((event->buttons | s_inject_buttons) & turbo_button_mask(cp))) {
+        if (slot) slot->active = false;
+        return;
+    }
+
+    if (!slot) {
+        if (!empty) return;
+        slot = empty;
+        slot->joined = false;
+    }
+    if (event != &slot->event) slot->event = *event;
+    // One-shot deltas were delivered with the original event.
+    slot->event.delta_x = 0;
+    slot->event.delta_y = 0;
+    slot->event.delta_wheel = 0;
+    slot->duty_on = turbo_duty_on(rate_ms, platform_time_ms());
+    slot->active = true;
+}
+
+void router_turbo_task(bool bluetooth) {
+    for (uint8_t i = 0; i < MAX_PLAYERS_PER_OUTPUT; i++) {
+        turbo_hold_t* h = &turbo_holds[i];
+        if (!h->active) continue;
+        bool is_bt = h->event.transport == INPUT_TRANSPORT_BT_CLASSIC ||
+                     h->event.transport == INPUT_TRANSPORT_BT_BLE;
+        if (is_bt != bluetooth) continue;
+
+        // Unplugged: replaying would keep the button pulsing, and register the
+        // pad as a player again. A pad that never had a slot is different: its
+        // first press landed in the off phase, and the replay is what joins it.
+        if (find_player_index(h->event.dev_addr, player_slot_instance(&h->event)) >= 0) {
+            h->joined = true;
+        } else if (h->joined) {
+            h->active = false;
+            continue;
+        }
+
+        // No turbo any more (profile switched mid-hold) counts as "on": the
+        // replay then publishes the plain held state and frees the slot.
+        const custom_profile_t* cp = flash_get_active_custom_profile();
+        uint8_t rate_ms = cp ? profile_autofire_rate_ms(cp->autofire_rate) : 0;
+        bool duty_on = turbo_duty_on(rate_ms, platform_time_ms());
+        if (duty_on == h->duty_on) continue;
+
+        h->duty_on = duty_on;
+        router_submit_input(&h->event);
+    }
+}
+
 void router_submit_input(const input_event_t* event) {
     if (!event) return;
     if (route_count == 0) return;
+
+    // Before anything below can return early, so a release is never missed.
+    turbo_hold_track(event);
 
     // Note real input so the injection heartbeat stands down while a controller
     // is attached — its events already carry the injected state.
@@ -1429,13 +1529,8 @@ void router_submit_input(const input_event_t* event) {
             // stateless, all turbo buttons share one phase (in-sync is desirable).
             uint32_t in = event->buttons;
             uint8_t rate_ms = profile_autofire_rate_ms(cp->autofire_rate);
-            if (rate_ms) {
-                bool duty_on = (platform_time_ms() % rate_ms) < (rate_ms / 2u);
-                if (!duty_on) {
-                    for (uint8_t i = 0; i < CUSTOM_PROFILE_BUTTON_COUNT; i++)
-                        if (custom_profile_turbo_get(cp, i)) in &= ~(1u << i);
-                }
-            }
+            // router_turbo_task() re-submits a held button when the phase flips.
+            if (!turbo_duty_on(rate_ms, platform_time_ms())) in &= ~turbo_button_mask(cp);
 
             // Button remap (so Fn key remaps are visible to hotkeys below)
             remapped.buttons = custom_profile_apply_buttons(cp, in);
@@ -2102,6 +2197,13 @@ void router_device_disconnected(uint8_t dev_addr, int8_t instance) {
             router_combos[c].held_since = 0;
             router_combos[c].held_dev = 0;
             router_combos[c].fired = false;
+        }
+    }
+
+    for (uint8_t i = 0; i < MAX_PLAYERS_PER_OUTPUT; i++) {
+        if (turbo_holds[i].event.dev_addr == dev_addr &&
+            turbo_holds[i].event.instance == instance) {
+            turbo_holds[i].active = false;
         }
     }
 
