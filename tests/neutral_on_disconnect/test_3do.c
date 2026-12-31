@@ -36,7 +36,7 @@ static void setup(void) {
     router_add_route(INPUT_SOURCE_USB_HOST, OUTPUT_TARGET_3DO, 0);
     players_init_with_config(&pc);
     profile_init(&cfg);
-    task();  // swallow anything the previous case left
+    router_reset_outputs(); task();  // swallow anything the previous case left
     memset(current_reports, 0xFF, sizeof current_reports);
     memset(report_sizes, 0, sizeof report_sizes);
     for (int i = 0; i < MAX_PLAYERS; i++) { device_attached[i] = false; kb_advance_needed[i] = true; }
