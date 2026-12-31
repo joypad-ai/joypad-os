@@ -115,6 +115,24 @@ static profile_output_t pce_prof_out[MAX_PLAYERS];
 
 // No timers needed - state cycles event-driven on CLK edges
 
+// The console gets a signed byte per axis, at a quarter of the mouse's counts.
+#define MOUSE_DIV 4
+#define MOUSE_MAX (127 * MOUSE_DIV)  // most counts one scan can carry
+
+static inline int16_t mouse_clamp(int32_t counts)
+{
+    if (counts >  MOUSE_MAX) return  MOUSE_MAX;
+    if (counts < -MOUSE_MAX) return -MOUSE_MAX;
+    return (int16_t)counts;
+}
+
+// Counts the next scan can send in full. core1_task subtracts only these, so
+// the remainder stays in the accumulator for a later scan.
+static inline int16_t mouse_whole_steps(int16_t counts)
+{
+    return (int16_t)(counts / MOUSE_DIV * MOUSE_DIV);
+}
+
 // Forward declarations
 void read_inputs(void);
 void assemble_output(void);
@@ -296,17 +314,16 @@ void __not_in_flash_func(read_inputs)(void)
         pce_state.mouse_output_y[i] = 0;
       }
       if (pce_state.is_mouse[i]) {
-        uint8_t delta_x = (uint8_t)(-(int8_t)event->delta_x);
-        uint8_t delta_y = (uint8_t)(-(int8_t)event->delta_y);
-        if (delta_x >= 128) pce_state.mouse_global_x[i] -= (256 - delta_x);
-        else                pce_state.mouse_global_x[i] += delta_x;
-        if (delta_y >= 128) pce_state.mouse_global_y[i] -= (256 - delta_y);
-        else                pce_state.mouse_global_y[i] += delta_y;
-        if (!output_exclude) {
-          pce_state.mouse_output_x[i] = pce_state.mouse_global_x[i];
-          pce_state.mouse_output_y[i] = pce_state.mouse_global_y[i];
-        }
+        pce_state.mouse_global_x[i] = mouse_clamp((int32_t)pce_state.mouse_global_x[i] - event->delta_x);
+        pce_state.mouse_global_y[i] = mouse_clamp((int32_t)pce_state.mouse_global_y[i] - event->delta_y);
       }
+    }
+
+    // Outside the event branch: movement that arrived during a scan must still
+    // go out with the next one if the mouse has stopped since.
+    if (pce_state.is_mouse[i] && !output_exclude) {
+      pce_state.mouse_output_x[i] = mouse_whole_steps(pce_state.mouse_global_x[i]);
+      pce_state.mouse_output_y[i] = mouse_whole_steps(pce_state.mouse_global_y[i]);
     }
 
     if (!pce_state.has_input[i]) continue;  // no input received yet
@@ -384,14 +401,14 @@ void __not_in_flash_func(assemble_output)(void)
       // Mouse: buttons in upper nibble, position data in lower nibble
       byte = pce_state.normal_byte[i] & 0xF0;
       
-      // Scale down for modern high-DPI mice (total >>2 = divide by 4)
-      int16_t ox = pce_state.mouse_output_x[i] >> 1;
-      int16_t oy = pce_state.mouse_output_y[i] >> 1;
+      // Scale down for modern high-DPI mice
+      int16_t ox = pce_state.mouse_output_x[i] / MOUSE_DIV;
+      int16_t oy = pce_state.mouse_output_y[i] / MOUSE_DIV;
       switch (state) {
-        case 3: byte |= (((ox >> 1) & 0xf0) >> 4); break;  // X MSN
-        case 2: byte |= (((ox >> 1) & 0x0f));      break;  // X LSN
-        case 1: byte |= (((oy >> 1) & 0xf0) >> 4); break;  // Y MSN
-        case 0: byte |= (((oy >> 1) & 0x0f));      break;  // Y LSN
+        case 3: byte |= (ox & 0xf0) >> 4; break;  // X MSN
+        case 2: byte |= ox & 0x0f;        break;  // X LSN
+        case 1: byte |= (oy & 0xf0) >> 4; break;  // Y MSN
+        case 0: byte |= oy & 0x0f;        break;  // Y LSN
       }
     } else if (pce_state.button_mode[i] == BUTTON_MODE_6 && (state == 2 || state == 0)) {
       // 6-button mode, states 2 and 0: output extended byte (with signature)
