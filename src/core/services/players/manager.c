@@ -253,6 +253,9 @@ void remove_players_by_address(int dev_addr, int instance)
 
         // Decrement playersCount because a player was removed
         playersCount--;
+
+        // Outputs are indexed by slot, so their input has to move too
+        router_player_slots_shifted(i, playersCount);
       } else {
         i++;
       }
