@@ -3608,6 +3608,8 @@ void cdc_commands_task(void)
             printf("[CDC] Executing deferred %s...\n",
                    type == PENDING_BOOTSEL ? "bootloader" :
                    type == PENDING_OTA ? "OTA DFU" : "reboot");
+            // PROFILE.SAVE and friends are debounced; don't lose them here
+            flash_flush();
             // Disconnect USB cleanly so host sees device removal
             tud_disconnect();
             platform_sleep_ms(500);

@@ -290,6 +290,10 @@ void flash_on_bt_disconnect(void);
 // Check if there's a pending flash write waiting for BT to be idle
 bool flash_has_pending_write(void);
 
+// Write a pending flash_save() now; does nothing if there is none. Call it
+// before a deliberate reboot, or changes made in the last few seconds are lost.
+void flash_flush(void);
+
 // ============================================================================
 // Custom Profile Helpers
 // ============================================================================
