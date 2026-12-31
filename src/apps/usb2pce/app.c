@@ -11,6 +11,7 @@
 #include "core/router/router.h"
 #include "core/services/players/manager.h"
 #include "core/services/profiles/profile.h"
+#include "core/services/storage/flash.h"
 #include "core/services/leds/leds.h"
 #include "core/input_interface.h"
 #include "core/output_interface.h"
@@ -227,6 +228,7 @@ void app_task(void)
     prev_sel = sel;
 
     if (edges >= 6) {
+        flash_flush();      // keep a profile saved moments ago
         platform_reboot();  // console is scanning now → re-detect into play mode
     }
 

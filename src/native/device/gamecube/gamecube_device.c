@@ -752,6 +752,7 @@ void gamecube_config_mode_task(void)
     if (tud_cdc_connected()) return;
 
     printf("[gc] console appeared after boot - rebooting into play mode\n");
+    flash_flush();
     platform_reboot();
 }
 

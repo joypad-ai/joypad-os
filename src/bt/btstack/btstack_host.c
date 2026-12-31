@@ -89,6 +89,7 @@ extern void bthid_set_hid_descriptor(uint8_t conn_index, const uint8_t* desc, ui
 
 // Platform HAL
 extern void platform_reboot(void);
+extern void flash_flush(void);
 
 #include <stdio.h>
 #include <string.h>
@@ -1751,6 +1752,7 @@ void btstack_host_process(void)
             classic_state.recovery_start_time = 0;   // transport demonstrably alive
         } else {
             printf("[BTSTACK_HOST] No BT activity after connection timeout recovery, rebooting\n");
+            flash_flush();
             platform_reboot();
         }
     }

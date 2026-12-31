@@ -77,6 +77,7 @@ void flash_init(void)
 void flash_factory_reset(void)
 {
     if (!nvs_initialized) return;
+    save_pending = false;  // don't write the old settings back after the erase
     nvs_clear(&nvs);
     printf("[flash_nrf] Factory reset — all NVS data erased\n");
 }
@@ -160,6 +161,14 @@ void flash_task(void)
 
     uint32_t now = platform_time_ms();
     if (now - last_change_ms >= SAVE_DEBOUNCE_MS) {
+        flash_save_now(&pending_settings);
+    }
+}
+
+// Write a pending debounced save now instead of waiting for flash_task().
+void flash_flush(void)
+{
+    if (save_pending) {
         flash_save_now(&pending_settings);
     }
 }

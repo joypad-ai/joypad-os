@@ -329,6 +329,7 @@ static void cdc_process_command(const char* cmd)
     else if (strcmp(cmd, "BOOTSEL") == 0) {
         cdc_data_write_str("Rebooting to bootloader...\r\n");
         cdc_data_flush();
+        flash_flush();
         platform_reboot_bootloader();
     }
 #ifdef CONFIG_GC2ETH

@@ -134,10 +134,12 @@ extern void le_device_db_remove(int index);
 // ============================================================================
 
 static void menu_action_reboot(void) {
+    flash_flush();
     platform_reboot();
 }
 
 static void menu_action_bootsel(void) {
+    flash_flush();
     platform_reboot_bootloader();
 }
 

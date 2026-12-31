@@ -144,6 +144,14 @@ void flash_task(void)
     }
 }
 
+// Write a pending debounced save now instead of waiting for flash_task().
+void flash_flush(void)
+{
+    if (save_pending) {
+        flash_save_now(&pending_settings);
+    }
+}
+
 void flash_on_bt_disconnect(void)
 {
     // No-op on ESP32
@@ -269,6 +277,7 @@ void flash_cycle_profile_prev(void)
 void flash_factory_reset(void)
 {
     if (!nvs_opened) return;
+    save_pending = false;  // don't write the old settings back after the erase
     nvs_erase_all(nvs_hdl);
     nvs_commit(nvs_hdl);
     memset(&runtime_settings, 0, sizeof(flash_t));

@@ -76,6 +76,7 @@ void flash_save(const flash_t* settings)
 void flash_save_now(const flash_t* settings)   { flash_save(settings); }
 void flash_save_force(const flash_t* settings) { flash_save(settings); }
 void flash_task(void) {}
+void flash_flush(void) {}
 void flash_on_bt_disconnect(void) {}
 bool flash_has_pending_write(void) { return false; }
 

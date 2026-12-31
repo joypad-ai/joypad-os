@@ -420,6 +420,14 @@ void flash_task(void)
     }
 }
 
+// Write a pending debounced save now instead of waiting for flash_task().
+void flash_flush(void)
+{
+    if (save_pending) {
+        flash_save_now(&pending_settings);
+    }
+}
+
 // Called when BT disconnects - kept for API compatibility
 // With dual-sector design, no deferred erases needed
 void flash_on_bt_disconnect(void)
