@@ -31,7 +31,7 @@ Pins are configurable at init time via `uart_device_init_pins()`.
 |------|----------|-------------|
 | Off | `UART_DEVICE_MODE_OFF` | UART device disabled |
 | Stream | `UART_DEVICE_MODE_STREAM` | Send all input events continuously |
-| On Change | `UART_DEVICE_MODE_ON_CHANGE` | Only send when state changes |
+| On Change | `UART_DEVICE_MODE_ON_CHANGE` | Only send when buttons or sticks change, or a mouse moves |
 | On Request | `UART_DEVICE_MODE_ON_REQUEST` | Only send when remote requests |
 
 ## Button Mapping

@@ -34,6 +34,10 @@ static volatile uint8_t tx_queue_tail = 0;
 static uint32_t prev_buttons[UART_MAX_PLAYERS];
 static uint8_t prev_analog[UART_MAX_PLAYERS][6];
 
+// Mouse movement not sent yet. A packet carries int8 deltas, events carry int16.
+static int32_t pending_dx[UART_MAX_PLAYERS];
+static int32_t pending_dy[UART_MAX_PLAYERS];
+
 // Receive state machine (for feedback packets)
 typedef enum {
     RX_STATE_SYNC,
@@ -279,6 +283,8 @@ void uart_device_init_pins(uint8_t tx_pin, uint8_t rx_pin, uint32_t baud)
     // Initialize state
     memset(prev_buttons, 0xFF, sizeof(prev_buttons));  // All released
     memset(prev_analog, 128, sizeof(prev_analog));     // Centered
+    memset(pending_dx, 0, sizeof(pending_dx));
+    memset(pending_dy, 0, sizeof(pending_dy));
     tx_queue_head = 0;
     tx_queue_tail = 0;
     rx_state = RX_STATE_SYNC;
@@ -314,38 +320,35 @@ uart_device_mode_t uart_device_get_mode(void)
     return device_mode;
 }
 
+static inline int8_t clamp_delta(int32_t v)
+{
+    if (v > 127) return 127;
+    if (v < -127) return -127;
+    return (int8_t)v;
+}
+
 void uart_device_queue_input(const input_event_t* event, uint8_t player_index)
 {
     if (!initialized) return;
     if (device_mode == UART_DEVICE_MODE_OFF) return;
     if (player_index >= UART_MAX_PLAYERS) return;
 
-    // Check for change if in ON_CHANGE mode
-    if (device_mode == UART_DEVICE_MODE_ON_CHANGE) {
-        bool changed = (event->buttons != prev_buttons[player_index]);
+    pending_dx[player_index] += event->delta_x;
+    pending_dy[player_index] += event->delta_y;
 
-        // Check analog axes
-        if (!changed) {
-            if (event->analog[ANALOG_LX] != prev_analog[player_index][0] ||
-                event->analog[ANALOG_LY] != prev_analog[player_index][1] ||
-                event->analog[ANALOG_RX] != prev_analog[player_index][2] ||
-                event->analog[ANALOG_RY] != prev_analog[player_index][3] ||
-                event->analog[ANALOG_L2] != prev_analog[player_index][4] ||
-                event->analog[ANALOG_R2] != prev_analog[player_index][5]) {
-                changed = true;
-            }
-        }
+    const uint8_t analog[6] = {
+        event->analog[ANALOG_LX], event->analog[ANALOG_LY],
+        event->analog[ANALOG_RX], event->analog[ANALOG_RY],
+        event->analog[ANALOG_L2], event->analog[ANALOG_R2],
+    };
 
-        if (!changed) return;
-
-        // Update previous state
-        prev_buttons[player_index] = event->buttons;
-        prev_analog[player_index][0] = event->analog[ANALOG_LX];
-        prev_analog[player_index][1] = event->analog[ANALOG_LY];
-        prev_analog[player_index][2] = event->analog[ANALOG_RX];
-        prev_analog[player_index][3] = event->analog[ANALOG_RY];
-        prev_analog[player_index][4] = event->analog[ANALOG_L2];
-        prev_analog[player_index][5] = event->analog[ANALOG_R2];
+    // Deltas are relative, so any movement counts as a change even when the
+    // report is identical to the last one.
+    if (device_mode == UART_DEVICE_MODE_ON_CHANGE &&
+        event->buttons == prev_buttons[player_index] &&
+        memcmp(analog, prev_analog[player_index], sizeof(analog)) == 0 &&
+        pending_dx[player_index] == 0 && pending_dy[player_index] == 0) {
+        return;
     }
 
     // Build UART event
@@ -353,16 +356,22 @@ void uart_device_queue_input(const input_event_t* event, uint8_t player_index)
     uart_event.player_index = player_index;
     uart_event.device_type = event->type;
     uart_event.buttons = event->buttons;
-    uart_event.analog[0] = event->analog[ANALOG_LX];
-    uart_event.analog[1] = event->analog[ANALOG_LY];
-    uart_event.analog[2] = event->analog[ANALOG_RX];
-    uart_event.analog[3] = event->analog[ANALOG_RY];
-    uart_event.analog[4] = event->analog[ANALOG_L2];
-    uart_event.analog[5] = event->analog[ANALOG_R2];
-    uart_event.delta_x = event->delta_x;
-    uart_event.delta_y = event->delta_y;
+    memcpy(uart_event.analog, analog, sizeof(analog));
 
-    tx_queue_push(&uart_event);
+    // Movement beyond one packet's range goes out in further packets. If the
+    // queue fills up, what is left is sent with the player's next event.
+    do {
+        uart_event.delta_x = clamp_delta(pending_dx[player_index]);
+        uart_event.delta_y = clamp_delta(pending_dy[player_index]);
+        if (!tx_queue_push(&uart_event)) return;
+
+        pending_dx[player_index] -= uart_event.delta_x;
+        pending_dy[player_index] -= uart_event.delta_y;
+
+        // Only what was queued counts as sent, so a dropped change is retried
+        prev_buttons[player_index] = event->buttons;
+        memcpy(prev_analog[player_index], analog, sizeof(analog));
+    } while (pending_dx[player_index] != 0 || pending_dy[player_index] != 0);
 }
 
 void uart_device_send_connect(uint8_t player_index, uint8_t device_type,
