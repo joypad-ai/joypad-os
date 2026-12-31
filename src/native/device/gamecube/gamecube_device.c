@@ -485,7 +485,14 @@ void __not_in_flash_func(update_output)(void)
   }
 
 
-  if (!event || playersCount == 0) return;  // No new input to process
+  if (playersCount == 0) {
+    gc_report = (gc_state.button_mode == BUTTON_MODE_KB)
+                    ? default_gc_kb_report
+                    : default_gc_report;
+    return;
+  }
+
+  if (!event) return;  // No new input to process
 
   // Build report locally to avoid Core 1 reading partial updates
   gc_report_t new_report;
