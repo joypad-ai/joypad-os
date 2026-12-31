@@ -398,7 +398,7 @@ void ble_output_set_sleep_wake_pin(int gpio, bool active_high)
 static pending_report_type_t pending_type = PENDING_NONE;
 static ble_gamepad_report_t pending_gamepad;
 static ble_keyboard_report_t pending_keyboard;
-static ble_mouse_report_t pending_mouse;
+static ble_mouse_queue_t mouse_queue;         // adds up until it is sent
 static ble_xbox_report_t pending_xbox;
 static sinput_report_t pending_sinput;
 static sinput_ble_mouse_report_t pending_sinput_mouse;
@@ -411,7 +411,6 @@ static volatile bool sinput_input_after_feature = false;
 // Last sent reports (for change detection)
 static ble_gamepad_report_t last_sent_gamepad;
 static ble_keyboard_report_t last_sent_keyboard;
-static ble_mouse_report_t last_sent_mouse;
 static ble_xbox_report_t last_sent_xbox;
 static sinput_report_t last_sent_sinput;
 
@@ -973,6 +972,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
             sm_pairing_active = false;
             ble_connected = false;
             pending_type = PENDING_NONE;
+            ble_mouse_queue_reset(&mouse_queue);
             sinput_input_after_feature = false;
 #ifdef SINPUT_BLE_COMPOSITE
             // att_server drops queued notification requests with the link.
@@ -1072,11 +1072,14 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                                     (const uint8_t *)&pending_keyboard, sizeof(pending_keyboard));
                                 last_sent_keyboard = pending_keyboard;
                                 break;
-                            case PENDING_MOUSE:
-                                hids_device_send_input_report_for_id(con_handle, 2,
-                                    (const uint8_t *)&pending_mouse, sizeof(pending_mouse));
-                                last_sent_mouse = pending_mouse;
+                            case PENDING_MOUSE: {
+                                ble_mouse_report_t mouse;
+                                if (ble_mouse_queue_take(&mouse_queue, &mouse)) {
+                                    hids_device_send_input_report_for_id(con_handle, 2,
+                                        (const uint8_t *)&mouse, sizeof(mouse));
+                                }
                                 break;
+                            }
                             case PENDING_XBOX:
                                 // Real Series X pads use INPUT report ID 1
                                 // (rumble OUTPUT is ID 3)
@@ -1109,6 +1112,11 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                             sinput_input_after_feature = false;
                             pending_type = PENDING_SINPUT;
                             // Already on the BTstack thread: request directly.
+                            hids_device_request_can_send_now_event(con_handle);
+                        } else if (ble_mouse_queue_pending(&mouse_queue)) {
+                            // Movement beyond one report's range, or a mouse
+                            // event that arrived while another report was queued.
+                            pending_type = PENDING_MOUSE;
                             hids_device_request_can_send_now_event(con_handle);
                         }
                     }
@@ -1212,7 +1220,7 @@ void ble_output_init(void)
     last_sent_gamepad = pending_gamepad;
 
     memset(&last_sent_keyboard, 0, sizeof(last_sent_keyboard));
-    memset(&last_sent_mouse, 0, sizeof(last_sent_mouse));
+    ble_mouse_queue_reset(&mouse_queue);
 
     memset(&pending_xbox, 0, sizeof(pending_xbox));
     pending_xbox.lx = 32768;
@@ -1586,13 +1594,13 @@ static void ble_output_task_standard(void)
         case INPUT_TYPE_MOUSE: {
             // Keyboard-only map has no mouse collection.
             if (current_mode == BLE_MODE_KBD) return;
-            ble_mouse_report_t report;
-            ble_mouse_report_from_event(event, &report);
-            const ble_mouse_report_t *ref = (pending_type == PENDING_MOUSE)
-                ? &pending_mouse : &last_sent_mouse;
-            if (memcmp(&report, ref, sizeof(report)) == 0) return;
-            pending_mouse = report;
-            pending_type = PENDING_MOUSE;
+            // Movement is relative: two equal reports are two movements, and a
+            // newer one adds to a queued one instead of replacing it.
+            ble_mouse_queue_add(&mouse_queue, event);
+            if (!ble_mouse_queue_pending(&mouse_queue)) return;
+            // Leave another queued report in place (a lost key release is a
+            // stuck key); CAN_SEND_NOW sends the mouse after it.
+            if (pending_type == PENDING_NONE) pending_type = PENDING_MOUSE;
             ble_request_can_send_now(con_handle);
             break;
         }
