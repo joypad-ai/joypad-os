@@ -93,6 +93,9 @@ static volatile int16_t mouse_accum_y    = 0;
 static volatile int16_t mouse_accum_wheel = 0;
 static volatile uint32_t mouse_buttons   = 0;
 static volatile bool mouse_active        = false;
+// Counts left over after the DPI divider, carried into the next report
+static int16_t mouse_rem_x = 0;
+static int16_t mouse_rem_y = 0;
 static volatile bool device_connected    = false;  // track first connection for LED
 
 // Quadrature state
@@ -287,6 +290,8 @@ static void __not_in_flash_func(amiga_tap_callback)(output_target_t output,
     if (event->type == INPUT_TYPE_NONE) {
         device_connected = false;
         mouse_active = false;
+        mouse_rem_x = 0;
+        mouse_rem_y = 0;
         dpi_adjust_mode = false;
         leds_set_color(0, 0, 0);
         return;
@@ -349,10 +354,16 @@ static void __not_in_flash_func(amiga_tap_callback)(output_target_t output,
             // Fall through to delta accumulation below
         }
 
-        // Normal mouse operation — accumulate deltas with DPI divider
+        // Normal mouse operation — accumulate deltas with DPI divider.
+        // Carry the remainder: dividing each report on its own drops any
+        // movement smaller than the divider, so slow movement never registers.
         uint8_t d = dpi[current_platform];
-        mouse_accum_x += event->delta_x / d;
-        mouse_accum_y += event->delta_y / d;
+        int32_t total_x = (int32_t)mouse_rem_x + event->delta_x;
+        int32_t total_y = (int32_t)mouse_rem_y + event->delta_y;
+        mouse_accum_x += total_x / d;
+        mouse_accum_y += total_y / d;
+        mouse_rem_x = total_x % d;
+        mouse_rem_y = total_y % d;
         mouse_accum_wheel += event->delta_wheel;
         mouse_buttons = event->buttons;
 
