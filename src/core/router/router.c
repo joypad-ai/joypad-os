@@ -2068,6 +2068,42 @@ void router_reset_outputs(void) {
     }
 }
 
+// SHIFT slot mode renumbers the remaining players when one leaves. Move their
+// input along with them, otherwise the first moved slot keeps the departed
+// device's last frame until its new owner sends something, and the vacated slot
+// keeps its old owner's last frame for good.
+void router_player_slots_shifted(uint8_t removed, uint8_t last) {
+    // Only these modes publish by player slot. MERGE keeps everything in slot 0
+    // and CONFIGURABLE can route to fixed slots.
+    if (router_config.mode != ROUTING_MODE_SIMPLE &&
+        router_config.mode != ROUTING_MODE_BROADCAST) return;
+    if (last >= MAX_PLAYERS_PER_OUTPUT) last = MAX_PLAYERS_PER_OUTPUT - 1;
+
+    for (uint8_t output = 0; output < MAX_OUTPUTS; output++) {
+        output_state_t* slots = router_outputs[output];
+        for (uint8_t p = removed; p <= last; p++) {
+            bool filled = (p < last) && slots[p + 1].seq != 0;
+            if (!filled && slots[p].seq == 0) continue;  // never used
+
+            input_event_t next;
+            if (filled) {
+                next = slots[p + 1].current_state;
+                // Relative motion and wheel are one-shot: don't play them twice.
+                next.delta_x = 0;
+                next.delta_y = 0;
+                next.delta_wheel = 0;
+            } else {
+                // Neutral, but of the same device type: the 3DO output reports
+                // mice and keyboards differently from pads.
+                init_input_event(&next);
+                next.type = slots[p].current_state.type;
+            }
+            router_publish(&slots[p], &next);
+            if (output_taps[output]) output_taps[output](output, p, &next);
+        }
+    }
+}
+
 // Clean up router state when a device disconnects
 // Register a device as a player immediately on connect, without waiting for a
 // button press or analog activity. Opt-in (see CONFIG_REGISTER_ON_CONNECT in

@@ -325,6 +325,11 @@ void router_reset_outputs(void);
 // Call this BEFORE removing the player from the player manager
 void router_device_disconnected(uint8_t dev_addr, int8_t instance);
 
+// Follow a SHIFT-mode slot removal: slots after `removed` move down one, and
+// `last` (the highest slot in use before the removal) becomes empty.
+// Called by the player manager.
+void router_player_slots_shifted(uint8_t removed, uint8_t last);
+
 // Register a device as a player immediately on connect (no button press
 // needed). Used by builds that define CONFIG_REGISTER_ON_CONNECT (e.g. the
 // usb2neogeo_te tournament app); default apps keep press-to-join.
