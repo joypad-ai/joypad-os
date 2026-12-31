@@ -281,7 +281,12 @@ void __not_in_flash_func(update_output)(void)
         n64_player_assigned = true;
     }
 
-    if (!event || playersCount == 0) return;
+    if (playersCount == 0) {
+        n64_report = default_n64_report;
+        return;
+    }
+
+    if (!event) return;
 
     // Build new report
     n64_report_t new_report = default_n64_report;
