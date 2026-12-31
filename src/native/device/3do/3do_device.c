@@ -847,8 +847,17 @@ void __not_in_flash_func(update_3do_report)(uint8_t player_index) {
   // and the host driverlet's matrix would show stuck keys.
   bool is_kb_slot = (current_reports[player_index][0] == 0x4B) ||
                     (event && event->type == INPUT_TYPE_KEYBOARD);
+  if (is_kb_slot && event && event->type != INPUT_TYPE_KEYBOARD &&
+      event->type != INPUT_TYPE_NONE) {
+    // A pad or mouse took over a slot that had a keyboard: report it as itself.
+    tdo_kb_reset(player_index);
+    kb_advance_needed[player_index] = true;
+    is_kb_slot = false;
+  }
   if (is_kb_slot) {
-    if (event && event->type == INPUT_TYPE_KEYBOARD) {
+    // INPUT_TYPE_NONE = keyboard unplugged: no keys held, so this queues the
+    // release codes for whatever was still down.
+    if (event && (event->type == INPUT_TYPE_KEYBOARD || event->type == INPUT_TYPE_NONE)) {
       tdo_kb_process_event(player_index, event);
     }
     if (kb_advance_needed[player_index]) {
@@ -862,14 +871,18 @@ void __not_in_flash_func(update_3do_report)(uint8_t player_index) {
 
   if (!event) return;  // No input for this player slot
 
-  // Skip slots without an actual controller attached
-  // INPUT_TYPE_NONE means no USB device connected to this slot
-  if (event->type == INPUT_TYPE_NONE) return;
+  // INPUT_TYPE_NONE is the neutral event the router publishes on disconnect.
+  // A slot that never had a controller stays absent from the bus; one that did
+  // falls through and reports neutral, so nothing stays held on the console.
+  bool disconnected = (event->type == INPUT_TYPE_NONE);
+  if (disconnected && !device_attached[player_index]) return;
 
   // Mouse input → emit a 3DO mouse report (ID 0x49) for this slot.
   // Per-input device-type routing takes precedence over the global SILLY mode
   // (silly is for arcade JAMMA pads; mice should always present as mice).
-  if (event->type == INPUT_TYPE_MOUSE) {
+  // An unplugged mouse keeps its report type (0x49) and just releases.
+  if (event->type == INPUT_TYPE_MOUSE ||
+      (disconnected && current_reports[player_index][0] == 0x49)) {
     _3do_mouse_report report = new_3do_mouse_report();
 
     // hid_mouse driver maps: left=B1, right=B2, middle=S2 (forward=S1, back=B3 unused here)

@@ -24,6 +24,10 @@
 // key matrix.
 void tdo_kb_process_event(uint8_t slot, const input_event_t* event);
 
+// Forget the slot's queue and held keys. Call when something other than a
+// keyboard takes over the slot, so a later keyboard starts with a fresh 0xAA.
+void tdo_kb_reset(uint8_t slot);
+
 // Pop the next byte to put in the report's scancode slot. Implements the
 // alternation pattern (every other PBUS frame is 0x00) so the driverlet's
 // change-detection always sees a transition between consecutive bytes —

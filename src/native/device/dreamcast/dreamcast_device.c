@@ -893,10 +893,14 @@ void __not_in_flash_func(dreamcast_update_output)(void)
     // so we must not call this too frequently or we'll miss updates
     for (int port = 0; port < MAX_PLAYERS; port++) {
         const input_event_t *event = router_get_output(OUTPUT_TARGET_DREAMCAST, port);
-        if (!event || event->type == INPUT_TYPE_NONE) {
+        if (!event) {
             // No new update - keep existing state (don't reset to defaults!)
             continue;
         }
+
+        // INPUT_TYPE_NONE is a real update: the router publishes it when a
+        // controller disconnects, with whatever is still held (or neutral).
+        // Skipping it would leave the departed pad's buttons pressed.
 
         // New input available - update state
         dc_state[port].buttons = map_buttons_to_dc(event->buttons);
