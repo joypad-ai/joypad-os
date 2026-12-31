@@ -53,6 +53,10 @@ static void usb_unplug(uint8_t a) { remove_players_by_address(a, -1); task(); }
 static void bt_drop(uint8_t a) { router_device_disconnected(a, 0); remove_players_by_address(a, 0); task(); }
 static int word(int i) { return current_reports[i][0] | current_reports[i][1] << 8; }
 static int idle_pad(void) { _3do_joypad_report r = new_3do_joypad_report(); int w = 0; memcpy(&w, &r, 2); return w; }
+static int held_a(void) {
+    _3do_joypad_report r = new_3do_joypad_report(); int w = 0;
+    map_usbr_to_3do_joypad(&r, TDO_BUTTON_A); memcpy(&w, &r, 2); return w;
+}
 static int idle_silly(void) { _3do_silly_report r = new_3do_silly_report(); int w = 0; memcpy(&w, &r, 2); return w; }
 
 // PBUS polls: collect the PS/2 bytes the console would read.
@@ -111,6 +115,23 @@ int main(void) {
         check("keyboard gone: F0", n > 0 ? b[0] : 0, 0xF0);
         check("keyboard gone: 1C", n > 1 ? b[1] : 0, 0x1C);
         memset(b, 0, sizeof b); check("keyboard gone: then idle", polls(b, 6), 0);
+
+        // A pad, then a mouse, then a keyboard again on the same slot.
+        send(ev(2, INPUT_TYPE_GAMEPAD, TDO_BUTTON_A));
+        check("pad after keyboard: is a pad", report_sizes[0], 2);
+        check("pad after keyboard: button held", word(0), held_a());
+        leave[l](2);
+        check("pad after keyboard gone: neutral", word(0), idle_pad());
+        k.dev_addr = 3; send(k);
+        check("keyboard after pad: is a keyboard", current_reports[0][0], 0x4B);
+        n = polls(b, 12);
+        check("keyboard after pad: starts with AA", n > 0 ? b[0] : 0, 0xAA);
+        check("keyboard after pad: A down", n > 1 ? b[1] : 0, 0x1C);
+        check("keyboard after pad: nothing else", n, 2);
+        leave[l](3); polls(b, 12);
+        send(ev(4, INPUT_TYPE_MOUSE, JP_BUTTON_B1));
+        check("mouse after keyboard: is a mouse", current_reports[0][0], 0x49);
+        check("mouse after keyboard: button held", current_reports[0][1] & 0xF0, 0x80);
     }
     return done("3do");
 }

@@ -250,6 +250,12 @@ void tdo_kb_process_event(uint8_t slot, const input_event_t* event)
     memcpy(kb_state[slot].prev_keys, event->kb_keys, sizeof(kb_state[slot].prev_keys));
 }
 
+void tdo_kb_reset(uint8_t slot)
+{
+    if (slot >= MAX_PLAYERS) return;
+    memset(&kb_state[slot], 0, sizeof(kb_state[slot]));
+}
+
 uint8_t tdo_kb_next_byte(uint8_t slot)
 {
     if (slot >= MAX_PLAYERS) return 0;

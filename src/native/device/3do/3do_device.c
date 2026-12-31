@@ -847,6 +847,13 @@ void __not_in_flash_func(update_3do_report)(uint8_t player_index) {
   // and the host driverlet's matrix would show stuck keys.
   bool is_kb_slot = (current_reports[player_index][0] == 0x4B) ||
                     (event && event->type == INPUT_TYPE_KEYBOARD);
+  if (is_kb_slot && event && event->type != INPUT_TYPE_KEYBOARD &&
+      event->type != INPUT_TYPE_NONE) {
+    // A pad or mouse took over a slot that had a keyboard: report it as itself.
+    tdo_kb_reset(player_index);
+    kb_advance_needed[player_index] = true;
+    is_kb_slot = false;
+  }
   if (is_kb_slot) {
     // INPUT_TYPE_NONE = keyboard unplugged: no keys held, so this queues the
     // release codes for whatever was still down.
