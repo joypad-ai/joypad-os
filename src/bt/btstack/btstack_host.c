@@ -128,10 +128,15 @@ static void btstack_erase_flash_banks(void) {
 // ============================================================================
 
 // Deferred processing to avoid stack overflow in BTstack callback
-static uint8_t pending_ble_report[64];  // 64 bytes for Switch 2 reports
-static uint16_t pending_ble_report_len = 0;
-static uint8_t pending_ble_conn_index = 0;
-static volatile bool ble_report_pending = false;
+// One slot per connection: pads only report changes, so a button release that
+// another pad's report overwrote would leave the button held.
+#define BLE_REPORT_MAX 64  // 64 bytes for Switch 2 reports
+typedef struct {
+    uint8_t data[BLE_REPORT_MAX];
+    uint16_t len;
+    volatile bool pending;
+} ble_pending_report_t;
+static void defer_ble_report(uint8_t conn_index, const uint8_t* data, uint16_t len);
 
 // Forward declare the function to route BLE reports through bthid layer
 static void route_ble_hid_report(uint8_t conn_index, const uint8_t* data, uint16_t len);
@@ -288,7 +293,7 @@ static btstack_packet_callback_registration_t hci_event_callback_registration;
 static btstack_packet_callback_registration_t sm_event_callback_registration;
 
 // Direct notification listener for Xbox HID reports (bypasses HIDS client)
-static gatt_client_notification_t xbox_hid_notification_listener;
+static gatt_client_notification_t xbox_hid_notification_listener[MAX_BLE_CONNECTIONS];
 static gatt_client_characteristic_t xbox_hid_characteristic;  // Fake characteristic for listener
 static void xbox_hid_notification_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
 
@@ -572,6 +577,19 @@ static void route_ble_hid_report(uint8_t conn_index, const uint8_t* data, uint16
         memcpy(hid_packet + 1, data, len);
         bt_on_hid_report(conn_index, hid_packet, len + 1);
     }
+}
+
+static ble_pending_report_t ble_pending_reports[MAX_BLE_CONNECTIONS];
+
+// Keep a report for the main loop (called from BTstack callbacks)
+static void defer_ble_report(uint8_t conn_index, const uint8_t* data, uint16_t len)
+{
+    if (conn_index < BLE_CONN_INDEX_OFFSET || len > BLE_REPORT_MAX) return;
+    uint8_t slot = conn_index - BLE_CONN_INDEX_OFFSET;
+    if (slot >= MAX_BLE_CONNECTIONS) return;
+    memcpy(ble_pending_reports[slot].data, data, len);
+    ble_pending_reports[slot].len = len;
+    ble_pending_reports[slot].pending = true;
 }
 
 // ============================================================================
@@ -1515,6 +1533,16 @@ __attribute__((weak)) void btstack_host_transport_process(void) {
     // Default: no-op, transport should override
 }
 
+static void route_pending_ble_reports(void)
+{
+    for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
+        if (!ble_pending_reports[i].pending) continue;
+        ble_pending_reports[i].pending = false;
+        ble_reports_seen++;
+        route_ble_hid_report(BLE_CONN_INDEX_OFFSET + i, ble_pending_reports[i].data, ble_pending_reports[i].len);
+    }
+}
+
 void btstack_host_process(void)
 {
     if (!hid_state.initialized) return;
@@ -1542,11 +1570,7 @@ void btstack_host_process(void)
 #endif
 
     // Process any pending BLE HID report (deferred from BTstack callback to avoid stack overflow)
-    if (ble_report_pending) {
-        ble_report_pending = false;
-        ble_reports_seen++;
-        route_ble_hid_report(pending_ble_conn_index, pending_ble_report, pending_ble_report_len);
-    }
+    route_pending_ble_reports();
 
     // Retry Switch 2 init if stuck (no ACK received)
     switch2_retry_init_if_needed();
@@ -3122,8 +3146,10 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
 
                 // Unregister this connection's GATT notification listeners. Another
                 // pad may still be connected and using the other one.
-                if (xbox_hid_notification_listener.con_handle == handle) {
-                    gatt_client_stop_listening_for_characteristic_value_updates(&xbox_hid_notification_listener);
+                for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
+                    if (xbox_hid_notification_listener[i].con_handle == handle) {
+                        gatt_client_stop_listening_for_characteristic_value_updates(&xbox_hid_notification_listener[i]);
+                    }
                 }
                 if (switch2_hid_notification_listener.con_handle == handle) {
                     gatt_client_stop_listening_for_characteristic_value_updates(&switch2_hid_notification_listener);
@@ -4085,12 +4111,11 @@ static void valve_notify_handler(uint8_t packet_type, uint16_t channel, uint8_t*
     // sends short delta-compressed reports, so it uses a smaller minimum length; the
     // SC2 requires its full state report.
     uint16_t min_len = (valve.report_id == 0xC1) ? 4 : 18;
-    if (len < min_len || len + 1 > (uint16_t)sizeof(pending_ble_report)) return;
-    pending_ble_report[0] = valve.report_id;
-    memcpy(pending_ble_report + 1, val, len);
-    pending_ble_report_len = len + 1;
-    pending_ble_conn_index = valve.conn_index;
-    ble_report_pending = true;
+    if (len < min_len || len + 1 > BLE_REPORT_MAX) return;
+    static uint8_t report[BLE_REPORT_MAX];
+    report[0] = valve.report_id;
+    memcpy(report + 1, val, len);
+    defer_ble_report(valve.conn_index, report, len + 1);
 }
 
 // Battery notifications on the Valve battery characteristic (100F6C78). Over BLE
@@ -4737,17 +4762,14 @@ static void ble_hid_notification_handler(uint8_t packet_type, uint16_t channel, 
     }
 
     // Accept HID report notifications - filter by reasonable gamepad report length
-    if (value_length < 10 || value_length > sizeof(pending_ble_report)) return;
+    if (value_length < 10 || value_length > BLE_REPORT_MAX) return;
 
     // Get conn_index for this BLE connection
     int conn_index = get_ble_conn_index_by_handle(con_handle);
     if (conn_index < 0) return;
 
     // Defer processing to main loop to avoid stack overflow
-    memcpy(pending_ble_report, value, value_length);
-    pending_ble_report_len = value_length;
-    pending_ble_conn_index = (uint8_t)conn_index;
-    ble_report_pending = true;
+    defer_ble_report((uint8_t)conn_index, value, value_length);
 }
 
 // Register direct listener for BLE HID notifications and notify bthid layer
@@ -4783,7 +4805,7 @@ static void register_ble_hid_listener(hci_con_handle_t con_handle)
 
     // Register to listen for notifications on the HID report characteristic
     gatt_client_listen_for_characteristic_value_updates(
-        &xbox_hid_notification_listener,
+        &xbox_hid_notification_listener[ble_index],
         ble_hid_notification_handler,
         con_handle,
         &xbox_hid_characteristic);
@@ -4864,17 +4886,14 @@ static void switch2_hid_notification_handler(uint8_t packet_type, uint16_t chann
 
     // Switch 2 input reports are 64 bytes on handle 0x000A
     if (value_handle != SW2_INPUT_REPORT_HANDLE) return;
-    if (value_length < 16 || value_length > sizeof(pending_ble_report)) return;
+    if (value_length < 16 || value_length > BLE_REPORT_MAX) return;
 
     // Get conn_index for this BLE connection
     int conn_index = get_ble_conn_index_by_handle(con_handle);
     if (conn_index < 0) return;
 
     // Defer processing to main loop to avoid stack overflow
-    memcpy(pending_ble_report, value, value_length);
-    pending_ble_report_len = value_length;
-    pending_ble_conn_index = (uint8_t)conn_index;
-    ble_report_pending = true;
+    defer_ble_report((uint8_t)conn_index, value, value_length);
 }
 
 // Forward declarations for Switch 2

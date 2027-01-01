@@ -17,7 +17,8 @@ typedef uint16_t hci_con_handle_t;
 typedef struct { hci_con_handle_t con_handle; bool on; } gatt_client_notification_t;
 typedef struct { int unused; } gatt_client_characteristic_t;
 typedef struct { uint16_t pid; } ble_connection_t;
-static gatt_client_notification_t xbox_hid_notification_listener, switch2_hid_notification_listener;
+#define MAX_BLE_CONNECTIONS 2
+static gatt_client_notification_t switch2_hid_notification_listener;
 void gatt_client_stop_listening_for_characteristic_value_updates(gatt_client_notification_t* n) { n->on = false; }
 
 static bool refuse;
@@ -86,15 +87,15 @@ int main(void) {
     check("light refused once: sent later", light, 7);
 
     // Another Bluetooth pad turns off.
-    setup(0); xbox_hid_notification_listener = (gatt_client_notification_t){ OTHER, true };
+    setup(0); XBOX = (gatt_client_notification_t){ OTHER, true };
     ble_left(OTHER);
-    check("other pad left: its listener is off", xbox_hid_notification_listener.on, 0);
+    check("other pad left: its listener is off", XBOX.on, 0);
     check("other pad left: input still heard", switch2_hid_notification_listener.on, 1);
     check("other pad left: replies still heard", switch2_ack_notification_listener.on, 1);
     rumble(0, 200, 200); ticks(2); check("other pad left: rumble", motor_r != 0, 1);
-    xbox_hid_notification_listener = (gatt_client_notification_t){ OTHER, true };
+    XBOX = (gatt_client_notification_t){ OTHER, true };
     ble_left(PAD);
-    check("this pad left: Xbox input still heard", xbox_hid_notification_listener.on, 1);
+    check("this pad left: Xbox input still heard", XBOX.on, 1);
     check("this pad left: its listeners are off", switch2_hid_notification_listener.on + switch2_ack_notification_listener.on, 0);
     rumbles_sent = 0; rumble(0, 90, 90); ticks(20); check("this pad left: nothing sent", rumbles_sent, 0);
 
