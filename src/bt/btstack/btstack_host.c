@@ -298,7 +298,7 @@ static gatt_client_characteristic_t switch2_hid_characteristic;
 static void switch2_hid_notification_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
 
 // Forward declaration for BLE disconnect cleanup (defined in Switch 2 section)
-static void switch2_cleanup_on_disconnect(void);
+static void switch2_cleanup_on_disconnect(hci_con_handle_t handle);
 
 // ============================================================================
 // CLASSIC BT HID HOST STATE
@@ -3120,9 +3120,14 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                 hid_state.gatt_state = GATT_IDLE;
                 hid_state.gatt_handle = 0;
 
-                // Unregister GATT notification listeners
-                gatt_client_stop_listening_for_characteristic_value_updates(&xbox_hid_notification_listener);
-                gatt_client_stop_listening_for_characteristic_value_updates(&switch2_hid_notification_listener);
+                // Unregister this connection's GATT notification listeners. Another
+                // pad may still be connected and using the other one.
+                if (xbox_hid_notification_listener.con_handle == handle) {
+                    gatt_client_stop_listening_for_characteristic_value_updates(&xbox_hid_notification_listener);
+                }
+                if (switch2_hid_notification_listener.con_handle == handle) {
+                    gatt_client_stop_listening_for_characteristic_value_updates(&switch2_hid_notification_listener);
+                }
 
                 // Cancel any in-flight post-HID setup sequence for this device
                 for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
@@ -3135,7 +3140,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                 mp_nus_disconnected(handle);
 
                 // Clean up Switch 2 state (ACK listener, init state machine)
-                switch2_cleanup_on_disconnect();
+                switch2_cleanup_on_disconnect(handle);
 
                 // Tear down Valve (Steam Controller 2) GATT client if this was it
                 valve_disconnected(handle);
@@ -4942,12 +4947,16 @@ static void switch2_ack_ccc_write_callback(uint8_t packet_type, uint16_t channel
 static sw2_init_state_t sw2_init_state = SW2_INIT_IDLE;
 static hci_con_handle_t sw2_init_handle = 0;
 
+// Player light the init sequence sets (player 1)
+#define SW2_INIT_PLAYER_LED 0x01
+
 // ACK notification listener for Switch 2 commands
 static gatt_client_notification_t switch2_ack_notification_listener;
 static gatt_client_characteristic_t switch2_ack_characteristic;
 
 // Cleanup Switch 2 state on BLE disconnect (called from disconnect handler)
-static void switch2_cleanup_on_disconnect(void) {
+static void switch2_cleanup_on_disconnect(hci_con_handle_t handle) {
+    if (handle != sw2_init_handle) return;  // another BLE device left
     gatt_client_stop_listening_for_characteristic_value_updates(&switch2_ack_notification_listener);
     sw2_init_state = SW2_INIT_IDLE;
     sw2_init_handle = 0;
@@ -5151,7 +5160,7 @@ static void switch2_send_init_cmd(hci_con_handle_t con_handle)
                 SW2_REQ_INT_BLE,        // 0x01
                 SW2_SUBCMD_SET_LED,     // 0x07
                 0x00, 0x08, 0x00, 0x00,
-                0x01,  // Player 1 LED pattern
+                SW2_INIT_PLAYER_LED,
                 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
             };
             gatt_client_write_value_of_characteristic_without_response(
@@ -5213,7 +5222,7 @@ static uint8_t sw2_rumble_tid = 0;
 static uint32_t sw2_rumble_send_counter = 0;
 
 // Player LED state tracking
-static uint8_t sw2_last_player_led = 0;
+static uint8_t sw2_last_player_led = SW2_INIT_PLAYER_LED;
 
 // Player LED patterns (cumulative, matching joypad-web)
 static const uint8_t SW2_PLAYER_LED_PATTERNS[] = {
@@ -5223,8 +5232,16 @@ static const uint8_t SW2_PLAYER_LED_PATTERNS[] = {
     0x0F,  // Player 4: 4 LEDs
 };
 
-// Send player LED command to Switch 2 controller
-static void switch2_send_player_led(hci_con_handle_t con_handle, uint8_t pattern)
+// A pad that just connected is still, with the light the init sequence gives it
+static void switch2_reset_feedback(void)
+{
+    sw2_last_rumble_left = 0;
+    sw2_last_rumble_right = 0;
+    sw2_last_player_led = SW2_INIT_PLAYER_LED;
+}
+
+// Send player LED command to Switch 2 controller. False if it could not be sent.
+static bool switch2_send_player_led(hci_con_handle_t con_handle, uint8_t pattern)
 {
     uint8_t led_cmd[] = {
         SW2_CMD_SET_LED,        // 0x09
@@ -5235,8 +5252,8 @@ static void switch2_send_player_led(hci_con_handle_t con_handle, uint8_t pattern
         pattern,  // Player LED pattern
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
     };
-    gatt_client_write_value_of_characteristic_without_response(
-        con_handle, SW2_CMD_HANDLE, sizeof(led_cmd), led_cmd);
+    return gatt_client_write_value_of_characteristic_without_response(
+        con_handle, SW2_CMD_HANDLE, sizeof(led_cmd), led_cmd) == ERROR_CODE_SUCCESS;
 }
 
 // Encode haptic data for one motor (5 bytes)
@@ -5269,8 +5286,8 @@ static void encode_haptic(uint8_t* out, uint8_t intensity)
 }
 
 // Send rumble command to Switch 2 controller via BLE
-// Pro uses HD haptics, GameCube uses simple on/off
-static void switch2_send_rumble(hci_con_handle_t con_handle, uint8_t left, uint8_t right)
+// Pro uses HD haptics, GameCube uses simple on/off. False if it could not be sent.
+static bool switch2_send_rumble(hci_con_handle_t con_handle, uint8_t left, uint8_t right)
 {
     // Get connection to check PID
     ble_connection_t* conn = find_connection_by_handle(con_handle);
@@ -5288,8 +5305,8 @@ static void switch2_send_rumble(hci_con_handle_t con_handle, uint8_t left, uint8
         buf[1] = counter;
         buf[2] = (left || right) ? 0x01 : 0x00;
 
-        gatt_client_write_value_of_characteristic_without_response(
-            con_handle, SW2_OUTPUT_REPORT_HANDLE, 21, buf);
+        return gatt_client_write_value_of_characteristic_without_response(
+            con_handle, SW2_OUTPUT_REPORT_HANDLE, 21, buf) == ERROR_CODE_SUCCESS;
     } else {
         // Pro controller: HD haptics format
         // [1]: Counter (0x5X)
@@ -5305,8 +5322,8 @@ static void switch2_send_rumble(hci_con_handle_t con_handle, uint8_t left, uint8
         // Encode right motor haptic (bytes 18-22)
         encode_haptic(&buf[18], right);
 
-        gatt_client_write_value_of_characteristic_without_response(
-            con_handle, SW2_OUTPUT_REPORT_HANDLE, sizeof(buf), buf);
+        return gatt_client_write_value_of_characteristic_without_response(
+            con_handle, SW2_OUTPUT_REPORT_HANDLE, sizeof(buf), buf) == ERROR_CODE_SUCCESS;
     }
 }
 
@@ -5331,27 +5348,25 @@ static void switch2_handle_feedback(void)
     if (!fb) return;
 
     // --- Handle Player LED ---
-    if (fb->led_dirty) {
-        // Determine LED pattern from feedback
-        uint8_t led_pattern = 0x01;  // Default to player 1
+    // Determine LED pattern from feedback
+    uint8_t led_pattern = 0x01;  // Default to player 1
 
-        if (fb->led.pattern != 0) {
-            // Use pattern bits directly (0x01=P1, 0x02=P2, 0x04=P3, 0x08=P4)
-            // Convert to cumulative pattern for Switch 2
-            if (fb->led.pattern & 0x08) led_pattern = SW2_PLAYER_LED_PATTERNS[3];
-            else if (fb->led.pattern & 0x04) led_pattern = SW2_PLAYER_LED_PATTERNS[2];
-            else if (fb->led.pattern & 0x02) led_pattern = SW2_PLAYER_LED_PATTERNS[1];
-            else led_pattern = SW2_PLAYER_LED_PATTERNS[0];
-        } else {
-            // Use player index if no explicit pattern
-            int idx = (player_idx >= 0 && player_idx < 4) ? player_idx : 0;
-            led_pattern = SW2_PLAYER_LED_PATTERNS[idx];
-        }
+    if (fb->led.pattern != 0) {
+        // Use pattern bits directly (0x01=P1, 0x02=P2, 0x04=P3, 0x08=P4)
+        // Convert to cumulative pattern for Switch 2
+        if (fb->led.pattern & 0x08) led_pattern = SW2_PLAYER_LED_PATTERNS[3];
+        else if (fb->led.pattern & 0x04) led_pattern = SW2_PLAYER_LED_PATTERNS[2];
+        else if (fb->led.pattern & 0x02) led_pattern = SW2_PLAYER_LED_PATTERNS[1];
+        else led_pattern = SW2_PLAYER_LED_PATTERNS[0];
+    } else {
+        // Use player index if no explicit pattern
+        int idx = (player_idx >= 0 && player_idx < 4) ? player_idx : 0;
+        led_pattern = SW2_PLAYER_LED_PATTERNS[idx];
+    }
 
-        if (led_pattern != sw2_last_player_led) {
-            sw2_last_player_led = led_pattern;
-            switch2_send_player_led(sw2_init_handle, led_pattern);
-        }
+    if (led_pattern != sw2_last_player_led &&
+        switch2_send_player_led(sw2_init_handle, led_pattern)) {
+        sw2_last_player_led = led_pattern;
     }
 
     // --- Handle Rumble ---
@@ -5364,11 +5379,11 @@ static void switch2_handle_feedback(void)
     bool need_refresh = (sw2_last_rumble_left > 0 || sw2_last_rumble_right > 0) &&
                         (sw2_rumble_send_counter % 6 == 0);
 
-    if (fb->rumble_dirty || value_changed || need_refresh) {
+    // A send that fails is tried again on the next pass, because the values still differ
+    if ((fb->rumble_dirty || value_changed || need_refresh) &&
+        switch2_send_rumble(sw2_init_handle, fb->rumble.left, fb->rumble.right)) {
         sw2_last_rumble_left = fb->rumble.left;
         sw2_last_rumble_right = fb->rumble.right;
-
-        switch2_send_rumble(sw2_init_handle, fb->rumble.left, fb->rumble.right);
     }
 
     // Clear dirty flags after processing
@@ -5403,6 +5418,7 @@ static void register_switch2_hid_listener(hci_con_handle_t con_handle)
     conn->hid_ready = true;
     sw2_init_handle = con_handle;
     sw2_init_state = SW2_INIT_IDLE;
+    switch2_reset_feedback();
 
     printf("[SW2_BLE] Connection: VID=0x%04X PID=0x%04X conn_index=%d\n",
            conn->vid, conn->pid, conn->conn_index);
