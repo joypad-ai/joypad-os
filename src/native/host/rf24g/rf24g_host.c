@@ -777,6 +777,7 @@ void rf24g_host_task(void)
     // s_unlink_pending.
     if (s_unlink_pending) {
         s_unlink_pending = false;
+        router_device_disconnected(RF24G_DEV_ADDR, 0);
         remove_players_by_address(RF24G_DEV_ADDR, 0);
     }
 
