@@ -23,6 +23,12 @@
 __attribute__((section(".noinit"))) static flash_t runtime_settings;
 static bool runtime_settings_loaded = false;
 
+// RAM-only live overrides, same contract as src/core/services/storage/flash.c:
+// PROFILE.APPLY's button map, and PROFILE.SELECT's index (-1 = none).
+static custom_profile_t  ephemeral_profile;
+static bool              ephemeral_active = false;
+static int8_t            ephemeral_active_idx = -1;
+
 static void flash_set_defaults(void)
 {
     memset(&runtime_settings, 0, sizeof(flash_t));
@@ -131,11 +137,17 @@ flash_t* flash_get_settings(void)
 
 uint8_t flash_get_active_profile_index(void)
 {
-    return runtime_settings_loaded ? runtime_settings.active_profile_index : 0;
+    if (!runtime_settings_loaded) return 0;
+    if (ephemeral_active_idx >= 0) return (uint8_t)ephemeral_active_idx;
+    return runtime_settings.active_profile_index;
 }
 
 void flash_set_active_profile_index(uint8_t index)
 {
+    // An explicit persistent selection drops both live overrides.
+    ephemeral_active = false;
+    ephemeral_active_idx = -1;
+
     if (!runtime_settings_loaded) return;
     runtime_settings.active_profile_index = index;
 }
@@ -153,8 +165,9 @@ uint8_t flash_get_total_profile_count(void)
 
 const custom_profile_t* flash_get_active_custom_profile(void)
 {
+    if (ephemeral_active) return &ephemeral_profile;
     if (!runtime_settings_loaded) return NULL;
-    uint8_t index = runtime_settings.active_profile_index;
+    uint8_t index = flash_get_active_profile_index();
     if (index == 0) return NULL;
     return flash_get_custom_profile(&runtime_settings, index - 1);
 }
@@ -198,9 +211,6 @@ void flash_set_shoulder_swap(uint8_t on)
 
 static runtime_overlay_t overlay_slot;
 static bool              overlay_active_flag = false;
-static custom_profile_t  ephemeral_profile;
-static bool              ephemeral_active = false;
-static int8_t            ephemeral_active_idx = -1;
 
 void flash_select_active_profile_index(uint8_t index)
 {

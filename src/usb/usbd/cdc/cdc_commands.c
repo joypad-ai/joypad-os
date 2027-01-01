@@ -1662,6 +1662,8 @@ static void cmd_profile_delete(const char* json)
         return;
     }
 
+    uint8_t live_idx = flash_get_active_profile_index();
+
     // Shift remaining profiles down
     for (int i = custom_idx; i < settings->custom_profile_count - 1; i++) {
         memcpy(&settings->profiles[i], &settings->profiles[i + 1], sizeof(custom_profile_t));
@@ -1677,6 +1679,22 @@ static void cmd_profile_delete(const char* json)
         settings->active_profile_index--;
     } else if (settings->active_profile_index == flash_idx) {
         settings->active_profile_index = 0;  // Switch to default
+    }
+
+    // A live PROFILE.SELECT holds its own index, so move that too. Without
+    // one, the getter already returns the value adjusted above. Selecting
+    // drops a PROFILE.APPLY map, so put that back.
+    if (live_idx == flash_idx) {
+        live_idx = 0;
+    } else if (live_idx > flash_idx) {
+        live_idx--;
+    }
+    if (flash_get_active_profile_index() != live_idx) {
+        bool applied = flash_has_ephemeral_profile();
+        custom_profile_t map;
+        if (applied) map = *flash_get_active_custom_profile();
+        flash_select_active_profile_index(live_idx);
+        if (applied) flash_apply_ephemeral_profile(&map);
     }
 
     // Save to flash (runtime settings are already updated)
@@ -1895,7 +1913,9 @@ static void cmd_profile_select(const char* json)
     uint8_t builtin_count = get_builtin_count();
 
     if (builtin_count > 0 && index < builtin_count) {
-        // Ephemeral built-in selection (no flash write).
+        // Ephemeral built-in selection (no flash write). Also step off any
+        // custom profile or PROFILE.APPLY map, which would otherwise win.
+        flash_select_active_profile_index(0);
         profile_select_active(get_profile_target(), index);
         const char* name = profile_get_name(get_profile_target(), index);
         snprintf(response_buf, sizeof(response_buf),
