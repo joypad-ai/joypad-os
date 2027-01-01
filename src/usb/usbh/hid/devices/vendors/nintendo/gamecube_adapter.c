@@ -124,33 +124,52 @@ void input_gamecube_adapter(uint8_t dev_addr, uint8_t instance, uint8_t const* r
   }
 }
 
-// process usb hid output reports
-void output_gamecube_adapter(uint8_t dev_addr, uint8_t instance, device_output_config_t* config)
-{
-  static uint8_t last_rumble = 0;
-  if (config->rumble != last_rumble)
-  {
-    last_rumble = config->rumble;
+// Motors currently on, one bit per port, for each adapter
+static uint8_t motors_on[MAX_DEVICES];
 
-    uint8_t buf4[5] = { 0x11, /* GC_CMD_RUMBLE */ };
-    for(int i = 0; i < 4; i++)
+// process usb hid output reports
+// One report drives all four motors. Each port is its own player, so the
+// caller's config, which is for a single player, can't be used here.
+void output_gamecube_adapter(uint8_t dev_addr, uint8_t instance)
+{
+  uint8_t motors = 0;
+  uint8_t buf4[5] = { 0x11, /* GC_CMD_RUMBLE */ };
+  for(int i = 0; i < 4; i++)
+  {
+    int player_index = find_player_index(dev_addr, i);
+    feedback_state_t* fb = (player_index >= 0) ? feedback_get_state(player_index) : NULL;
+    if (fb && (fb->rumble.left || fb->rumble.right))
     {
-      buf4[i+1] = config->rumble ? 1 : 0;
+      buf4[i+1] = 1;
+      motors |= 1 << i;
     }
-    tuh_hid_send_report(dev_addr, instance, buf4[0], &(buf4[0])+1, sizeof(buf4) - 1);
+  }
+
+  // If the endpoint is busy, leave motors_on alone so the next pass tries again
+  if (motors != motors_on[dev_addr-1] &&
+      tuh_hid_send_report(dev_addr, instance, buf4[0], &(buf4[0])+1, sizeof(buf4) - 1))
+  {
+    motors_on[dev_addr-1] = motors;
   }
 }
 
 // process usb hid output reports
 void task_gamecube_adapter(uint8_t dev_addr, uint8_t instance, device_output_config_t* config) {
+  (void)config;
   const uint32_t interval_ms = 20;
-  static uint32_t start_ms = 0;
+  static uint32_t start_ms[MAX_DEVICES];
 
   uint32_t current_time_ms = platform_time_ms();
-  if (current_time_ms - start_ms >= interval_ms) {
-    start_ms = current_time_ms;
-    output_gamecube_adapter(dev_addr, instance, config);
+  if (current_time_ms - start_ms[dev_addr-1] >= interval_ms) {
+    start_ms[dev_addr-1] = current_time_ms;
+    output_gamecube_adapter(dev_addr, instance);
   }
+}
+
+// The motors are off when an adapter is plugged in again
+void unmount_gamecube_adapter(uint8_t dev_addr, uint8_t instance) {
+  (void)instance;
+  motors_on[dev_addr-1] = 0;
 }
 
 DeviceInterface gamecube_adapter_interface = {
@@ -158,5 +177,6 @@ DeviceInterface gamecube_adapter_interface = {
   .is_device = is_gamecube_adapter,
   .process = input_gamecube_adapter,
   .task = task_gamecube_adapter,
-  .init = NULL
+  .init = NULL,
+  .unmount = unmount_gamecube_adapter,
 };

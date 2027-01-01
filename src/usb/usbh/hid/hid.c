@@ -287,6 +287,7 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
   case CONTROLLER_DUALSENSE:
   case CONTROLLER_DUALSHOCK3:
   case CONTROLLER_DUALSHOCK4:
+  case CONTROLLER_GAMECUBE:
     device_interfaces[dev_type]->unmount(dev_addr, instance);
     // Unregister DS4 from auth passthrough
     if (dev_type == CONTROLLER_DUALSHOCK4) {
