@@ -1895,7 +1895,9 @@ static void cmd_profile_select(const char* json)
     uint8_t builtin_count = get_builtin_count();
 
     if (builtin_count > 0 && index < builtin_count) {
-        // Ephemeral built-in selection (no flash write).
+        // Ephemeral built-in selection (no flash write). Also step off any
+        // custom profile or PROFILE.APPLY map, which would otherwise win.
+        flash_select_active_profile_index(0);
         profile_select_active(get_profile_target(), index);
         const char* name = profile_get_name(get_profile_target(), index);
         snprintf(response_buf, sizeof(response_buf),
