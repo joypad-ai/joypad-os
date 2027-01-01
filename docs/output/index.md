@@ -19,7 +19,7 @@ Console outputs use RP2040 PIO state machines for cycle-accurate protocol timing
 | NES | Shift register | `src/native/device/nes/` | 1 | PIO | NES controller emulation. |
 | USB Device | USB 2.0 HID | `src/usb/usbd/` | 1 | None | 13 output modes (see below). Native USB controller. |
 | BLE Peripheral | BLE HID | `src/usb/usbd/` | 1 | None | BLE gamepad emulation. Experimental. |
-| UART | Serial TX | `src/native/device/uart/` | 1 | None | Serial bridge to external microcontrollers. |
+| UART | Serial TX | `src/native/device/uart/` | 8 | None | Serial bridge to external microcontrollers. |
 
 ## How Output Interfaces Work
 

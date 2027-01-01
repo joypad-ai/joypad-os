@@ -92,13 +92,13 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     uint8_t  player_index;      // Player slot (0-7)
     uint8_t  device_type;       // INPUT_TYPE_* enum
-    uint32_t buttons;           // Button state (active-low)
+    uint32_t buttons;           // Button state (active-high, 1 = pressed)
     uint8_t  analog[6];         // [0]=LX, [1]=LY, [2]=RX, [3]=RY, [4]=L2, [5]=R2
     int8_t   delta_x;           // Mouse delta X
     int8_t   delta_y;           // Mouse delta Y
 } uart_input_event_t;
 
-#define UART_INPUT_EVENT_SIZE   sizeof(uart_input_event_t)  // 12 bytes
+#define UART_INPUT_EVENT_SIZE   sizeof(uart_input_event_t)  // 14 bytes
 
 // ============================================================================
 // CONNECT/DISCONNECT PACKETS

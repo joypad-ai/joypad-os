@@ -176,7 +176,7 @@ make controller_macropad           # MacroPad RP2040 → USB HID
 ### Utility Apps
 
 ```bash
-make usb2uart      # USB → UART (ESP32 Bluetooth bridge)
+make usb2uart_kb2040 # USB → UART (ESP32 Bluetooth bridge)
 ```
 
 ### ESP32-S3 (BT2USB)
