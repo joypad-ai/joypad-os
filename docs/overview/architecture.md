@@ -107,7 +107,7 @@ Output interfaces translate the common input format into console-specific or USB
 | NES | PIO | 1 |
 | USB Device | USB 2.0 (13 modes) | 1 |
 | BLE Peripheral | BLE HID | 1 |
-| UART | Serial | 1 |
+| UART | Serial | 8 |
 
 See [Output Interfaces](../output/index.md) for details on each.
 

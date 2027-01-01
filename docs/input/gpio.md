@@ -28,7 +28,7 @@ GPIO controllers map directly to JP_BUTTON_* constants. The mapping is defined p
 
 ## Features
 
-- **UART Link**: Controllers can be linked via QWIIC/UART for bidirectional input sharing between two boards
+- **UART Link**: The `controller` app can open a UART on the QWIIC pins to share inputs between two boards (MacroPad only). This does not work yet: local inputs are not sent, and inputs from the other board do not reach USB
 - **I2C Peer**: STEMMA QT / QWIIC I2C connection for slave mode (serves local inputs to a master)
 - **Speaker/Haptics**: Configurable speaker pin for rumble feedback via audio
 - **Display**: SPI display support for mode indication and button visualization

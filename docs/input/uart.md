@@ -4,12 +4,10 @@ Receives controller inputs from a remote device over UART serial and submits the
 
 ## Protocol
 
-- **Bus**: UART serial (configurable baud rate, default varies by use case)
-- **Method**: Packet-based protocol (`src/core/uart/uart_protocol.h`) with CRC validation
-- **Polling**: `uart_host_task()` called from main loop, processes buffered RX data
+- **Bus**: UART serial, 8N1. The driver default is 1,000,000 baud; the apps below use 115200
+- **Method**: Packet-based protocol (`src/core/uart/uart_protocol.h`) with CRC-8 validation. See [UART Output](../output/uart.md) for the packet format
+- **Polling**: `uart_host_task()` called from main loop, processes RX data that an interrupt collects in a 1024-byte buffer
 - **Location**: `src/native/host/uart/`
-
-The UART host and device (`uart_device`) can share the same UART peripheral for bidirectional communication: inputs arrive via UART host, feedback goes out via UART device.
 
 ## Operating Modes
 
@@ -17,15 +15,13 @@ The UART host and device (`uart_device`) can share the same UART peripheral for 
 |------|-------------|
 | `UART_HOST_MODE_OFF` | UART host disabled |
 | `UART_HOST_MODE_NORMAL` | Submit UART inputs to router (like USB or native inputs) |
-| `UART_HOST_MODE_AI_BLEND` | Blend UART inputs with existing player inputs (for AI assist) |
 
-In AI Blend mode, the router can query `uart_host_get_injection()` to get AI-generated inputs and blend them with human player inputs according to the configured blend mode.
+UART inputs are routed like any other controller: each remote player gets its own device address, and the app's merge mode decides how it combines with local controllers.
 
 ## Use Cases
 
-- **ESP32 Bluetooth Bridge** (`usb2uart` app): RP2040 sends USB controller data over UART to an ESP32-S3, which re-transmits via Bluetooth
-- **Controller Linking**: Two Joypad boards share inputs over UART via QWIIC cable (used in custom [GPIO controllers](gpio.md))
-- **AI Input Injection**: External AI platform sends controller commands over UART
+- **Synthetic input**: joypad-mcp or another program drives the adapter as a controller, through a USB-serial bridge
+- **External microcontroller**: any MCU that speaks the packet protocol can send controller data
 
 ## Configuration
 
@@ -40,17 +36,22 @@ Custom pin initialization via `uart_host_init_pins(tx, rx, baud)`.
 
 - **Peripheral**: `uart1` by default
 - **Max players**: 8 simultaneous via UART
-- **Device address range**: 0xD0+ (native input range, when used for controller data)
+- **Device address range**: 0xD0-0xD7 (player index 0-7)
 
 ## Connection Detection
 
-`uart_host_is_connected()` returns true when valid packets have been received recently. Statistics are available via `uart_host_get_rx_count()`, `uart_host_get_error_count()`, and `uart_host_get_crc_errors()`.
+`uart_host_is_connected()` returns true when a valid packet arrived in the last 5 seconds. Statistics are available via `uart_host_get_rx_count()`, `uart_host_get_error_count()`, and `uart_host_get_crc_errors()`.
 
 ## Feedback
 
-The UART device side (`uart_device`) sends feedback (rumble, profile changes, output mode changes) back to the remote device over the same UART link. Callbacks can be registered for profile change and output mode change requests from the remote.
+`uart_host` only receives. It sends no rumble or LED feedback and does not answer `PING`. Callbacks can be registered for profile change and output mode change requests from the remote, but no app registers them yet, and connect/disconnect packets are only logged.
 
 ## Apps Using This Input
 
-- [usb2uart](../apps/usb2uart.md) -- USB to UART bridge (sends to ESP32)
-- [controller](../apps/controllers.md) -- Custom controllers with UART link between boards
+These builds read UART input on GPIO 0 (TX) and GPIO 1 (RX) at 115200 baud. The TX pin also carries the debug log.
+
+| App | Build Command |
+|-----|---------------|
+| `usb2usb` | `make usb2usb_feather_rp2040_usb_host` |
+| `usb2usb` | `make usb2usb_feather_rp2040_usb_host_max3421` |
+| `universal` | `make universal_feather_rp2040_usb_host` |
