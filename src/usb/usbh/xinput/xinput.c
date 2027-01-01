@@ -178,9 +178,43 @@ void tuh_xinput_report_received_cb(uint8_t dev_addr, uint8_t instance, xinputh_i
   tuh_xinput_receive_report(dev_addr, instance);
 }
 
+// Player light and rumble each mounted pad was last sent. Kept per pad, not per
+// player slot: a pad that is replugged, switched back on or moved to another
+// slot has to be sent its own values again.
+typedef struct {
+  const xinputh_interface_t* pad;  // NULL when not mounted
+  uint8_t led;
+  uint8_t rumble;
+} pad_feedback_t;
+
+static pad_feedback_t pad_feedback[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_XINPUT];
+
+static pad_feedback_t* get_pad_feedback(uint8_t dev_addr, uint8_t instance)
+{
+  if (dev_addr > CFG_TUH_DEVICE_MAX || instance >= CFG_TUH_XINPUT) return NULL;
+  return &pad_feedback[dev_addr][instance];
+}
+
+// A 360 wireless pad that turns off stays mounted and comes back with its light
+// and motors off, without a mount callback.
+static void forget_switched_off_pads(void)
+{
+  for (uint8_t dev_addr = 1; dev_addr <= CFG_TUH_DEVICE_MAX; dev_addr++)
+  {
+    for (uint8_t instance = 0; instance < CFG_TUH_XINPUT; instance++)
+    {
+      pad_feedback_t* sent = &pad_feedback[dev_addr][instance];
+      if (sent->pad && !sent->pad->connected) sent->led = sent->rumble = 0;
+    }
+  }
+}
+
 void tuh_xinput_mount_cb(uint8_t dev_addr, uint8_t instance, const xinputh_interface_t *xinput_itf)
 {
   printf("XINPUT MOUNTED %02x %d type=%d\n", dev_addr, instance, xinput_itf->type);
+
+  pad_feedback_t* sent = get_pad_feedback(dev_addr, instance);
+  if (sent) *sent = (pad_feedback_t){ .pad = xinput_itf };
 
   // Set product name for device name display (XInput bypasses HID registry)
   extern void hid_set_product_name(uint8_t dev_addr, const char* name);
@@ -259,6 +293,9 @@ void tuh_xinput_umount_cb(uint8_t dev_addr, uint8_t instance)
 
   // Unregister from auth passthrough
   xbone_auth_unregister(dev_addr);
+
+  pad_feedback_t* sent = get_pad_feedback(dev_addr, instance);
+  if (sent) sent->pad = NULL;
 }
 
 uint8_t byteScaleAnalog(int16_t xbox_val)
@@ -293,6 +330,8 @@ void xinput_task(void)
   //   }
   // }
 
+  forget_switched_off_pads();
+
   // Rumble/LED only if controller connected to a player
   if (!playersCount) return;
 
@@ -300,13 +339,6 @@ void xinput_task(void)
   static uint32_t last_feedback_ms = 0;
   if (now - last_feedback_ms < 20) return;
   last_feedback_ms = now;
-
-  // Track last-sent values per player to avoid redundant USB transfers.
-  // MAX_PLAYERS (not 4) — the loop indexes [i] up to playersCount-1; the PCE
-  // multitap allows 5 players, so [4] overflowed and corrupted memory at the
-  // 5th controller.
-  static uint8_t last_led[MAX_PLAYERS] = {0};
-  static uint8_t last_rumble[MAX_PLAYERS] = {0};
 
   // Update rumble/LED state for each xinput device
   for (int i = 0; i < playersCount; ++i)
@@ -316,6 +348,8 @@ void xinput_task(void)
 
     uint8_t dev_addr = players[i].dev_addr;
     uint8_t instance = players[i].instance;
+    pad_feedback_t* sent = get_pad_feedback(dev_addr, instance);
+    if (!sent || !sent->pad || !sent->pad->connected) continue;
 
     // Get per-player feedback state
     feedback_state_t* fb = feedback_get_state(i);
@@ -332,14 +366,15 @@ void xinput_task(void)
       else if (fb->led.pattern & 0x08) led = 4;
     }
 
-    // Only send if values changed (non-blocking)
-    if (led != last_led[i]) {
-      tuh_xinput_set_led(dev_addr, instance, led, false);
-      last_led[i] = led;
-    }
-    if (rumble != last_rumble[i]) {
+    // Only send if values changed (non-blocking). The endpoint takes one
+    // transfer at a time and tuh_xinput_set_rumble() doesn't report a rejected
+    // one, so send when it is free and leave the rest for the next pass.
+    if (usbh_edpt_busy(dev_addr, sent->pad->ep_out)) continue;
+    if (led != sent->led) {
+      if (tuh_xinput_set_led(dev_addr, instance, led, false)) sent->led = led;
+    } else if (rumble != sent->rumble) {
       tuh_xinput_set_rumble(dev_addr, instance, rumble, rumble, false);
-      last_rumble[i] = rumble;
+      sent->rumble = rumble;
     }
   }
 }
