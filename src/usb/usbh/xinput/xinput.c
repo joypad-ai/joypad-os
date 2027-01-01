@@ -86,6 +86,28 @@ usbh_class_driver_t const* usbh_app_driver_get_cb(uint8_t* driver_count) {
 //--------------------------------------------------------------------+
 #if CFG_TUH_XINPUT
 
+// Xbox 360 wireless pads that have sent input. The receiver stays mounted when
+// one of its pads turns off: the driver only clears `connected`, without a
+// callback, so xinput_task() watches for that.
+static const xinputh_interface_t* wireless_pads[CFG_TUH_DEVICE_MAX + 1][CFG_TUH_XINPUT];
+
+static void release_disconnected_wireless_pads(void)
+{
+  for (uint8_t dev_addr = 1; dev_addr <= CFG_TUH_DEVICE_MAX; dev_addr++)
+  {
+    for (uint8_t instance = 0; instance < CFG_TUH_XINPUT; instance++)
+    {
+      const xinputh_interface_t* pad = wireless_pads[dev_addr][instance];
+      if (!pad || pad->connected) continue;
+
+      wireless_pads[dev_addr][instance] = NULL;
+      printf("[xinput] Wireless pad disconnected %02x %d\n", dev_addr, instance);
+      router_device_disconnected(dev_addr, instance);
+      remove_players_by_address(dev_addr, instance);
+    }
+  }
+}
+
 void tuh_xinput_report_received_cb(uint8_t dev_addr, uint8_t instance, xinputh_interface_t const* xid_itf, uint16_t len)
 {
   uint32_t buttons;
@@ -173,6 +195,12 @@ void tuh_xinput_report_received_cb(uint8_t dev_addr, uint8_t instance, xinputh_i
       }
 
       router_submit_input(&event);
+
+      if (xid_itf->type == XBOX360_WIRELESS &&
+          dev_addr <= CFG_TUH_DEVICE_MAX && instance < CFG_TUH_XINPUT)
+      {
+        wireless_pads[dev_addr][instance] = xid_itf;
+      }
     }
   }
   tuh_xinput_receive_report(dev_addr, instance);
@@ -257,6 +285,11 @@ void tuh_xinput_umount_cb(uint8_t dev_addr, uint8_t instance)
 {
   printf("XINPUT UNMOUNTED %02x %d\n", dev_addr, instance);
 
+  if (dev_addr <= CFG_TUH_DEVICE_MAX && instance < CFG_TUH_XINPUT)
+  {
+    wireless_pads[dev_addr][instance] = NULL;
+  }
+
   // Unregister from auth passthrough
   xbone_auth_unregister(dev_addr);
 }
@@ -274,6 +307,8 @@ void xinput_task(void)
 {
   // Process Xbox One auth passthrough
   xbone_auth_task();
+
+  release_disconnected_wireless_pads();
 
   uint32_t now = platform_time_ms();
 

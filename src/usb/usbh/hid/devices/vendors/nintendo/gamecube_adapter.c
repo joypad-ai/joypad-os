@@ -117,7 +117,10 @@ void input_gamecube_adapter(uint8_t dev_addr, uint8_t instance, uint8_t const* r
           prev_report[dev_addr-1][instance + i] = gamecube_report;
         }
       } else if (prev_report[dev_addr-1][instance + i].port[i].connected) { // disconnected
-        remove_players_by_address(dev_addr, instance + i);
+        // Release what the pad was holding. Players are registered under the port
+        // number alone, see event.instance above.
+        router_device_disconnected(dev_addr, i);
+        remove_players_by_address(dev_addr, i);
         prev_report[dev_addr-1][instance + i] = gamecube_report;
       }
     }
