@@ -1,5 +1,6 @@
 // Host test: PROFILE.SELECT and PROFILE.APPLY must change the profile the
-// router uses, on every platform's storage backend. See run.sh.
+// router uses, and PROFILE.DELETE must not swap it for another one, on every
+// platform's storage backend. See run.sh.
 #include <stdio.h>
 static int quiet(const char* f, ...) { (void)f; return 0; }
 #define printf quiet
@@ -10,12 +11,14 @@ uint8_t fake_flash[PICO_FLASH_SIZE_BYTES];
 uint64_t fake_time_us;
 uint32_t platform_time_ms(void) { return 1000; }
 
-// What cmd_profile_select() needs from the rest of cdc_commands.c and profile.c.
+// What the two handlers need from the rest of cdc_commands.c and profile.c.
 #define BUILTINS 2
 static char response_buf[256];
 static int cmd_index, builtin_active;
 static int json_get_int(const char* j, const char* k, int* v) { (void)j; (void)k; *v = cmd_index; return 1; }
 static void send_error(const char* e) { (void)e; }
+static void send_ok(void) {}
+static bool is_builtin_profile(int i) { return i < 2; }
 static void send_json(const char* e) { (void)e; }
 static uint8_t get_builtin_count(void) { return BUILTINS; }
 static uint8_t get_total_count(void) { return BUILTINS + flash_get_settings()->custom_profile_count; }
@@ -24,6 +27,7 @@ static int get_profile_target(void) { return 0; }
 static void profile_select_active(int t, uint8_t i) { (void)t; builtin_active = i; }
 static const char* profile_get_name(int t, uint8_t i) { (void)t; (void)i; return "builtin"; }
 #include "select.inc"
+#include "delete.inc"
 
 static int failures, checks;
 #define CHECK(what, got, want) do { int g_ = (got), w_ = (want); checks++; \
@@ -36,6 +40,76 @@ static int live(void)
     return p ? p->button_map[0] : -1;
 }
 static void select_unified(int i) { cmd_index = i; cmd_profile_select(""); }
+
+static void delete_unified(int i) { cmd_index = i; cmd_profile_delete(""); }
+
+// Three customs mapping the first button to 5, 6 and 7, with custom `saved`
+// as the boot default and no live override.
+static void three_customs(uint8_t saved)
+{
+    flash_t* s = flash_get_settings();
+    for (int i = 0; i < 3; i++) {
+        custom_profile_init(&s->profiles[i], "c");
+        s->profiles[i].button_map[0] = (uint8_t)(5 + i);
+    }
+    s->custom_profile_count = 3;
+    flash_set_active_profile_index(saved);
+}
+
+static void test_delete(void)
+{
+    flash_t* s = flash_get_settings();
+
+    three_customs(0);
+    select_unified(BUILTINS + 1);
+    delete_unified(BUILTINS);
+    CHECK("DELETE below the selected profile keeps it", live(), 6);
+    CHECK("its reported index moves down", flash_get_active_profile_index(), 1);
+    CHECK("the boot default stays on built-in", s->active_profile_index, 0);
+
+    three_customs(0);
+    select_unified(BUILTINS + 1);
+    delete_unified(BUILTINS + 1);
+    CHECK("DELETE of the selected profile leaves none active", live(), -1);
+
+    three_customs(0);
+    select_unified(BUILTINS + 1);
+    delete_unified(BUILTINS + 2);
+    CHECK("DELETE above the selected profile changes nothing", live(), 6);
+
+    three_customs(3);
+    select_unified(BUILTINS + 1);
+    delete_unified(BUILTINS);
+    CHECK("SELECT and boot default both move: live", live(), 6);
+    CHECK("SELECT and boot default both move: saved", s->active_profile_index, 2);
+
+    three_customs(2);
+    select_unified(BUILTINS + 1);
+    delete_unified(BUILTINS);
+    CHECK("same profile selected and saved: live", live(), 6);
+    CHECK("same profile selected and saved: saved", s->active_profile_index, 1);
+
+    three_customs(2);
+    select_unified(0);
+    delete_unified(BUILTINS);
+    CHECK("a selected built-in stays selected", live(), -1);
+
+    three_customs(2);
+    delete_unified(BUILTINS);
+    CHECK("no SELECT: the saved profile follows", live(), 6);
+    CHECK("no SELECT: none is created", ephemeral_active_idx, -1);
+
+    custom_profile_t a;
+    custom_profile_init(&a, "live");
+    a.button_map[0] = 9;
+    three_customs(0);
+    select_unified(BUILTINS + 1);
+    flash_apply_ephemeral_profile(&a);
+    delete_unified(BUILTINS);
+    CHECK("DELETE keeps the applied map", live(), 9);
+    flash_clear_ephemeral_profile();
+    CHECK("and the selected profile under it", live(), 6);
+}
 
 int main(void)
 {
@@ -85,6 +159,8 @@ int main(void)
     select_unified(BUILTINS);
     flash_set_active_profile_index_deferred(0);
     CHECK("the profile hotkey drops SELECT", live(), -1);
+
+    test_delete();
 
     printf("%d of %d checks pass\n", checks - failures, checks);
     return failures != 0;
