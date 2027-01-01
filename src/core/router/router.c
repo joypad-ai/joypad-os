@@ -2089,6 +2089,8 @@ void router_register_device(uint8_t dev_addr, uint8_t instance,
     }
 }
 
+static void clear_output_on_disconnect(output_target_t output, int player_index);
+
 void router_device_disconnected(uint8_t dev_addr, int8_t instance) {
     printf(LOG_TAG "Device disconnected: dev_addr=%d, instance=%d\n", dev_addr, instance);
 
@@ -2108,15 +2110,6 @@ void router_device_disconnected(uint8_t dev_addr, int8_t instance) {
     // Find the player index for this device
     int player_index = find_player_index(dev_addr, instance);
 
-    // Find first active route to determine output target
-    output_target_t output = OUTPUT_TARGET_USB_DEVICE;
-    for (uint8_t i = 0; i < MAX_ROUTES; i++) {
-        if (routing_table[i].active) {
-            output = routing_table[i].output;
-            break;
-        }
-    }
-
     // Clear blend device tracking for this device (MERGE_BLEND mode)
     for (uint8_t out = 0; out < MAX_OUTPUTS; out++) {
         for (uint8_t i = 0; i < MAX_BLEND_DEVICES; i++) {
@@ -2132,6 +2125,33 @@ void router_device_disconnected(uint8_t dev_addr, int8_t instance) {
         }
     }
 
+    // Clear every output this device's input was sent to, the same ones
+    // router_submit_input() picks. Clearing only the first route's output left
+    // the others (e.g. USB next to BLE) holding the departed device's input.
+    uint32_t cleared_outputs = 0;
+    if (router_config.mode == ROUTING_MODE_BROADCAST && active_output_count > 0) {
+        for (uint8_t i = 0; i < active_output_count; i++) {
+            cleared_outputs |= 1u << active_outputs[i];
+        }
+    } else {
+        for (uint8_t i = 0; i < MAX_ROUTES; i++) {
+            if (!routing_table[i].active) continue;
+            cleared_outputs |= 1u << routing_table[i].output;
+            // SIMPLE and BROADCAST without active outputs use the first route only
+            if (router_config.mode == ROUTING_MODE_SIMPLE ||
+                router_config.mode == ROUTING_MODE_BROADCAST) break;
+        }
+        if (cleared_outputs == 0) cleared_outputs = 1u << OUTPUT_TARGET_USB_DEVICE;
+    }
+    for (uint8_t out = 0; out < MAX_OUTPUTS; out++) {
+        if (cleared_outputs & (1u << out)) {
+            clear_output_on_disconnect((output_target_t)out, player_index);
+        }
+    }
+}
+
+// Publish one output's state without the departed device.
+static void clear_output_on_disconnect(output_target_t output, int player_index) {
     // For MERGE mode, all inputs go to player 0 - re-blend remaining devices.
     // Build into a local and publish once (seqlock) so Core 1 never sees a torn
     // frame mid-reblend.
