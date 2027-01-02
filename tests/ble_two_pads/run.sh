@@ -12,7 +12,10 @@ cut_range() { awk -v a="$1" -v b="$2" 'index($0,a){p=1} p&&index($0,b){exit} p' 
 {
     grep '^#define SW2_INPUT_REPORT_HANDLE' "$H"
     cut_range '// Deferred processing to avoid stack overflow in BTstack callback' '// Forward declare Switch 2 functions'
-    grep '^static gatt_client_[a-z]*_t xbox_hid_' "$H"
+    grep '^static gatt_client_[a-z]*_t \(xbox\|switch2\)_hid_' "$H"
+    # One listener on older trees, one per connection since
+    if grep -q 'switch2_hid_notification_listener\[' "$H"; then echo '#define SW2_INPUT switch2_hid_notification_listener[0]'
+    else echo '#define SW2_INPUT switch2_hid_notification_listener'; fi
     cut_range '// Get conn_index for BLE connection' '// ====='
     awk '/^static void route_pending_ble_reports\(void\)$/{p=1} p; p&&/^}/{exit}' "$H"
     echo 'static void main_loop(void) {'

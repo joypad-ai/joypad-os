@@ -18,7 +18,6 @@ typedef struct { hci_con_handle_t con_handle; bool on; } gatt_client_notificatio
 typedef struct { int unused; } gatt_client_characteristic_t;
 typedef struct { uint16_t pid; } ble_connection_t;
 #define MAX_BLE_CONNECTIONS 2
-static gatt_client_notification_t switch2_hid_notification_listener;
 void gatt_client_stop_listening_for_characteristic_value_updates(gatt_client_notification_t* n) { n->on = false; }
 
 static bool refuse;
@@ -53,13 +52,13 @@ static void rumble(int p, int l, int r) { fb[p].rumble.left = l; fb[p].rumble.ri
 static void led(int p, int pattern) { fb[p].led.pattern = pattern; fb[p].led_dirty = true; }
 static void join(int p) {
     connected(&pad, PAD);
-    switch2_hid_notification_listener = switch2_ack_notification_listener = (gatt_client_notification_t){ PAD, true };
+    SW2_INPUT = SW2_REPLIES = (gatt_client_notification_t){ PAD, true };
     light = 0x01; motor_l = motor_r = 0;    // what the init sequence leaves on the pad
-    sw2_init_state = SW2_INIT_DONE;
+    SW2_STATE = SW2_INIT_DONE;
     player = p;
 }
 static void setup(int p) {
-    ble_left(sw2_init_handle); refuse = false; memset(fb, 0, sizeof fb); pad.pid = 0x2069; join(p); ticks(8);
+    ble_left(PAD); refuse = false; memset(fb, 0, sizeof fb); pad.pid = 0x2069; join(p); ticks(8);
 }
 
 int main(void) {
@@ -90,13 +89,13 @@ int main(void) {
     setup(0); XBOX = (gatt_client_notification_t){ OTHER, true };
     ble_left(OTHER);
     check("other pad left: its listener is off", XBOX.on, 0);
-    check("other pad left: input still heard", switch2_hid_notification_listener.on, 1);
-    check("other pad left: replies still heard", switch2_ack_notification_listener.on, 1);
+    check("other pad left: input still heard", SW2_INPUT.on, 1);
+    check("other pad left: replies still heard", SW2_REPLIES.on, 1);
     rumble(0, 200, 200); ticks(2); check("other pad left: rumble", motor_r != 0, 1);
     XBOX = (gatt_client_notification_t){ OTHER, true };
     ble_left(PAD);
     check("this pad left: Xbox input still heard", XBOX.on, 1);
-    check("this pad left: its listeners are off", switch2_hid_notification_listener.on + switch2_ack_notification_listener.on, 0);
+    check("this pad left: its listeners are off", SW2_INPUT.on + SW2_REPLIES.on, 0);
     rumbles_sent = 0; rumble(0, 90, 90); ticks(20); check("this pad left: nothing sent", rumbles_sent, 0);
 
     printf("switch2_feedback: %d/%d passed\n", passed, passed + failed);

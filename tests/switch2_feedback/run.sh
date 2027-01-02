@@ -17,6 +17,16 @@ cut_range() { awk -v a="$1" -v b="$2" 'index($0,a){p=1} p&&index($0,b){exit} p' 
     # One listener on older trees, one per connection since
     if grep -q 'xbox_hid_notification_listener\[' "$H"; then echo '#define XBOX xbox_hid_notification_listener[1]'
     else echo '#define XBOX xbox_hid_notification_listener'; fi
+    grep '^static gatt_client_notification_t switch2_hid_notification_listener' "$H"
+    if grep -q 'switch2_hid_notification_listener\[' "$H"; then
+        echo '#define SW2_INPUT switch2_hid_notification_listener[0]'
+        echo '#define SW2_REPLIES switch2_ack_notification_listener[0]'
+        echo '#define SW2_STATE sw2_pads[0].init_state'
+    else
+        echo '#define SW2_INPUT switch2_hid_notification_listener'
+        echo '#define SW2_REPLIES switch2_ack_notification_listener'
+        echo '#define SW2_STATE sw2_init_state'
+    fi
     grep '^static void switch2_cleanup_on_disconnect(.*);' "$H"
     echo 'static void ble_left(hci_con_handle_t handle) {'
     cut_range "// Unregister " '// Cancel any in-flight'
@@ -24,8 +34,8 @@ cut_range() { awk -v a="$1" -v b="$2" 'index($0,a){p=1} p&&index($0,b){exit} p' 
     echo '}'
     cut_range '// Switch 2 init state machine' '// Forward declare'
     cut_range '// Rumble state tracking' '// Register Switch 2 notification listener'
-    echo 'static void connected(ble_connection_t* conn, hci_con_handle_t con_handle) {'
-    cut_range '    sw2_init_handle = con_handle;' '    printf("[SW2_BLE] Connection:'
+    echo 'static void connected(ble_connection_t* conn, hci_con_handle_t con_handle) { int ble_index = 0;'
+    awk '/^static void register_switch2_hid_listener/&&!/;/{f=1} f&&/hid_ready = true/{p=1;next} f&&/Connection: VID/{exit} p' "$H"
     echo '}'
 } > "$OUT/sw2.inc"
 ${CC:-cc} -std=gnu11 -w -Werror=implicit-function-declaration -I"$OUT" -I"$SRC" \

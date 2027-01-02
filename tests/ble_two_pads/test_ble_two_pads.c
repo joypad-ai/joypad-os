@@ -60,14 +60,12 @@ static void bt_on_hid_ready(uint8_t i) {}
 static int button[8], length[8], heard[8];
 static void bt_on_hid_report(uint8_t i, const uint8_t* d, uint16_t n) { button[i] = d[1 + 8]; length[i] = n; heard[i]++; }
 
-static gatt_client_notification_t switch2_hid_notification_listener;
-static gatt_client_characteristic_t switch2_hid_characteristic;
 #include "ble.inc"
 
 #define A 0x40
 #define B 0x41
 static void send(hci_con_handle_t h, int down) {
-    bool sw2 = switch2_hid_notification_listener.callback && switch2_hid_notification_listener.con_handle == h;
+    bool sw2 = SW2_INPUT.callback && SW2_INPUT.con_handle == h;
     uint8_t v[64] = {0}, p[2] = { GATT_EVENT_NOTIFICATION };
     v[8] = down; ev.con = h; ev.vh = sw2 ? SW2_INPUT_REPORT_HANDLE : 0x001E; ev.len = sw2 ? 64 : 16; ev.v = v;
     for (gatt_client_notification_t* it = listeners, *next; it; it = next) {
@@ -79,7 +77,7 @@ static void join(int slot, hci_con_handle_t h, bool sw2) {
     hid_state.connections[slot] = (ble_connection_t){ .handle = h };
     if (!sw2) { register_ble_hid_listener(h); return; }
     switch2_hid_characteristic.value_handle = SW2_INPUT_REPORT_HANDLE;
-    gatt_client_listen_for_characteristic_value_updates(&switch2_hid_notification_listener,
+    gatt_client_listen_for_characteristic_value_updates(&SW2_INPUT,
         switch2_hid_notification_handler, h, &switch2_hid_characteristic);
 }
 static void leave(int slot) {
@@ -89,7 +87,7 @@ static void leave(int slot) {
 }
 static void setup(bool a_sw2) {
     leave(0); leave(1); main_loop();
-    memset(&switch2_hid_notification_listener, 0, sizeof switch2_hid_notification_listener);
+    memset(&SW2_INPUT, 0, sizeof SW2_INPUT);
     memset(button, 0, sizeof button); memset(heard, 0, sizeof heard);
     join(0, A, a_sw2); join(1, B, false);
 }

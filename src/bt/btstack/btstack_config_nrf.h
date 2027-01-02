@@ -67,7 +67,7 @@
 #define MAX_NR_HCI_CONNECTIONS 2
 #define MAX_NR_L2CAP_CHANNELS 8
 #define MAX_NR_L2CAP_SERVICES 3
-#define MAX_NR_GATT_CLIENTS 1
+#define MAX_NR_GATT_CLIENTS 2   // one per connection, or a second pad gets no input
 #define MAX_NR_WHITELIST_ENTRIES 2
 #define MAX_NR_LE_DEVICE_DB_ENTRIES 4
 #define NVM_NUM_LINK_KEYS 2

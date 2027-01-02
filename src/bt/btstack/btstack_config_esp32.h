@@ -78,8 +78,8 @@
 // L2CAP services
 #define MAX_NR_L2CAP_SERVICES 3
 
-// GATT clients (for BLE devices)
-#define MAX_NR_GATT_CLIENTS 1
+// GATT clients (one per connection, or a second pad gets no input)
+#define MAX_NR_GATT_CLIENTS 2
 
 // Whitelist entries
 #define MAX_NR_WHITELIST_ENTRIES 2

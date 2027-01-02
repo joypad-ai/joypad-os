@@ -298,7 +298,7 @@ static gatt_client_characteristic_t xbox_hid_characteristic;  // Fake characteri
 static void xbox_hid_notification_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
 
 // Direct notification listener for Switch 2 HID reports
-static gatt_client_notification_t switch2_hid_notification_listener;
+static gatt_client_notification_t switch2_hid_notification_listener[MAX_BLE_CONNECTIONS];
 static gatt_client_characteristic_t switch2_hid_characteristic;
 static void switch2_hid_notification_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
 
@@ -3151,8 +3151,10 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                         gatt_client_stop_listening_for_characteristic_value_updates(&xbox_hid_notification_listener[i]);
                     }
                 }
-                if (switch2_hid_notification_listener.con_handle == handle) {
-                    gatt_client_stop_listening_for_characteristic_value_updates(&switch2_hid_notification_listener);
+                for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
+                    if (switch2_hid_notification_listener[i].con_handle == handle) {
+                        gatt_client_stop_listening_for_characteristic_value_updates(&switch2_hid_notification_listener[i]);
+                    }
                 }
 
                 // Cancel any in-flight post-HID setup sequence for this device
@@ -4962,27 +4964,43 @@ static void switch2_ack_ccc_write_callback(uint8_t packet_type, uint16_t channel
     }
 }
 
-// Switch 2 init state machine
-static sw2_init_state_t sw2_init_state = SW2_INIT_IDLE;
-static hci_con_handle_t sw2_init_handle = 0;
-
 // Player light the init sequence sets (player 1)
 #define SW2_INIT_PLAYER_LED 0x01
 
+// Switch 2 init state machine and feedback, one per BLE connection
+typedef struct {
+    bool active;                // the handle alone can't say: 0 is a valid one (nRF)
+    hci_con_handle_t handle;
+    sw2_init_state_t init_state;
+    uint8_t last_rumble_left;
+    uint8_t last_rumble_right;
+    uint8_t rumble_tid;
+    uint8_t last_player_led;
+} sw2_pad_t;
+static sw2_pad_t sw2_pads[MAX_BLE_CONNECTIONS];
+
 // ACK notification listener for Switch 2 commands
-static gatt_client_notification_t switch2_ack_notification_listener;
+static gatt_client_notification_t switch2_ack_notification_listener[MAX_BLE_CONNECTIONS];
 static gatt_client_characteristic_t switch2_ack_characteristic;
+
+static sw2_pad_t* switch2_find_pad(hci_con_handle_t handle) {
+    for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
+        if (sw2_pads[i].active && sw2_pads[i].handle == handle) return &sw2_pads[i];
+    }
+    return NULL;
+}
 
 // Cleanup Switch 2 state on BLE disconnect (called from disconnect handler)
 static void switch2_cleanup_on_disconnect(hci_con_handle_t handle) {
-    if (handle != sw2_init_handle) return;  // another BLE device left
-    gatt_client_stop_listening_for_characteristic_value_updates(&switch2_ack_notification_listener);
-    sw2_init_state = SW2_INIT_IDLE;
-    sw2_init_handle = 0;
+    sw2_pad_t* pad = switch2_find_pad(handle);
+    if (!pad) return;  // another BLE device left
+    gatt_client_stop_listening_for_characteristic_value_updates(&switch2_ack_notification_listener[pad - sw2_pads]);
+    pad->active = false;
+    pad->init_state = SW2_INIT_IDLE;
 }
 
 // Forward declare
-static void switch2_send_init_cmd(hci_con_handle_t con_handle);
+static void switch2_send_init_cmd(sw2_pad_t* pad);
 
 static void switch2_ack_notification_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size)
 {
@@ -5008,16 +5026,18 @@ static void switch2_ack_notification_handler(uint8_t packet_type, uint16_t chann
     if (value_handle != 0x001A) return;  // ACK handle
 
     if (value_length < 4) return;
+    sw2_pad_t* pad = switch2_find_pad(con_handle);
+    if (!pad) return;
     uint8_t cmd = value[0];
     uint8_t subcmd = value[3];
 
     printf("[SW2_BLE] ACK: cmd=0x%02X subcmd=0x%02X state=%d len=%d\n",
-           cmd, subcmd, sw2_init_state, value_length);
+           cmd, subcmd, pad->init_state, value_length);
 
     // Handle ACK based on current init state
     switch (cmd) {
         case SW2_CMD_READ_SPI:
-            if (sw2_init_state == SW2_INIT_READ_INFO) {
+            if (pad->init_state == SW2_INIT_READ_INFO) {
                 // Got device info, extract VID/PID if needed
                 if (value_length >= 34) {
                     uint16_t vid = value[30] | (value[31] << 8);
@@ -5025,59 +5045,60 @@ static void switch2_ack_notification_handler(uint8_t packet_type, uint16_t chann
                     printf("[SW2_BLE] Device info: VID=0x%04X PID=0x%04X\n", vid, pid);
                 }
                 // Skip LTK check for now, go straight to pairing
-                sw2_init_state = SW2_INIT_PAIR_STEP1;
-                switch2_send_init_cmd(con_handle);
-            } else if (sw2_init_state == SW2_INIT_READ_LTK) {
+                pad->init_state = SW2_INIT_PAIR_STEP1;
+                switch2_send_init_cmd(pad);
+            } else if (pad->init_state == SW2_INIT_READ_LTK) {
                 // Check LTK, for now just proceed to pairing
-                sw2_init_state = SW2_INIT_PAIR_STEP1;
-                switch2_send_init_cmd(con_handle);
+                pad->init_state = SW2_INIT_PAIR_STEP1;
+                switch2_send_init_cmd(pad);
             }
             break;
 
         case SW2_CMD_PAIRING:
             switch (subcmd) {
                 case SW2_SUBCMD_PAIRING_STEP1:
-                    if (sw2_init_state == SW2_INIT_PAIR_STEP1) {
-                        sw2_init_state = SW2_INIT_PAIR_STEP2;
-                        switch2_send_init_cmd(con_handle);
+                    if (pad->init_state == SW2_INIT_PAIR_STEP1) {
+                        pad->init_state = SW2_INIT_PAIR_STEP2;
+                        switch2_send_init_cmd(pad);
                     }
                     break;
                 case SW2_SUBCMD_PAIRING_STEP2:
-                    if (sw2_init_state == SW2_INIT_PAIR_STEP2) {
-                        sw2_init_state = SW2_INIT_PAIR_STEP3;
-                        switch2_send_init_cmd(con_handle);
+                    if (pad->init_state == SW2_INIT_PAIR_STEP2) {
+                        pad->init_state = SW2_INIT_PAIR_STEP3;
+                        switch2_send_init_cmd(pad);
                     }
                     break;
                 case SW2_SUBCMD_PAIRING_STEP3:
-                    if (sw2_init_state == SW2_INIT_PAIR_STEP3) {
-                        sw2_init_state = SW2_INIT_PAIR_STEP4;
-                        switch2_send_init_cmd(con_handle);
+                    if (pad->init_state == SW2_INIT_PAIR_STEP3) {
+                        pad->init_state = SW2_INIT_PAIR_STEP4;
+                        switch2_send_init_cmd(pad);
                     }
                     break;
                 case SW2_SUBCMD_PAIRING_STEP4:
-                    if (sw2_init_state == SW2_INIT_PAIR_STEP4) {
+                    if (pad->init_state == SW2_INIT_PAIR_STEP4) {
                         printf("[SW2_BLE] Pairing complete! Setting LED...\n");
-                        sw2_init_state = SW2_INIT_SET_LED;
-                        switch2_send_init_cmd(con_handle);
+                        pad->init_state = SW2_INIT_SET_LED;
+                        switch2_send_init_cmd(pad);
                     }
                     break;
             }
             break;
 
         case SW2_CMD_SET_LED:
-            if (sw2_init_state == SW2_INIT_SET_LED) {
+            if (pad->init_state == SW2_INIT_SET_LED) {
                 printf("[SW2_BLE] LED set! Init done.\n");
-                sw2_init_state = SW2_INIT_DONE;
+                pad->init_state = SW2_INIT_DONE;
             }
             break;
     }
 }
 
-static void switch2_send_init_cmd(hci_con_handle_t con_handle)
+static void switch2_send_init_cmd(sw2_pad_t* pad)
 {
-    printf("[SW2_BLE] Sending init cmd, state=%d\n", sw2_init_state);
+    hci_con_handle_t con_handle = pad->handle;
+    printf("[SW2_BLE] Sending init cmd, state=%d\n", pad->init_state);
 
-    switch (sw2_init_state) {
+    switch (pad->init_state) {
         case SW2_INIT_READ_INFO: {
             // Read device info from SPI (BlueRetro's first step)
             uint8_t read_info[] = {
@@ -5189,23 +5210,26 @@ static void switch2_send_init_cmd(hci_con_handle_t con_handle)
         }
 
         default:
-            printf("[SW2_BLE] Unknown init state: %d\n", sw2_init_state);
+            printf("[SW2_BLE] Unknown init state: %d\n", pad->init_state);
             break;
     }
 }
 
 static void switch2_send_next_init_cmd(hci_con_handle_t con_handle)
 {
+    sw2_pad_t* pad = switch2_find_pad(con_handle);
+    if (!pad) return;
+
     // Start the init sequence with READ_INFO (like BlueRetro does)
-    if (sw2_init_state == SW2_INIT_IDLE) {
+    if (pad->init_state == SW2_INIT_IDLE) {
         printf("[SW2_BLE] Starting init sequence with READ_INFO...\n");
-        sw2_init_state = SW2_INIT_READ_INFO;
-        switch2_send_init_cmd(con_handle);
-    } else if (sw2_init_state == SW2_INIT_DONE) {
+        pad->init_state = SW2_INIT_READ_INFO;
+        switch2_send_init_cmd(pad);
+    } else if (pad->init_state == SW2_INIT_DONE) {
         printf("[SW2_BLE] Init already done\n");
     } else {
         // Init in progress, wait for ACK
-        printf("[SW2_BLE] Init in progress (state=%d)\n", sw2_init_state);
+        printf("[SW2_BLE] Init in progress (state=%d)\n", pad->init_state);
     }
 }
 
@@ -5215,13 +5239,15 @@ static void switch2_retry_init_if_needed(void)
     static uint32_t retry_counter = 0;
     retry_counter++;
 
-    if (sw2_init_state != SW2_INIT_IDLE && sw2_init_state != SW2_INIT_DONE && sw2_init_handle != 0) {
-        // Retry every ~500ms (assuming ~120Hz main loop = 60 counts)
-        if (retry_counter % 60 == 0) {
-            printf("[SW2_BLE] Retrying init cmd (state=%d, attempt=%lu)\n",
-                   sw2_init_state, (unsigned long)(retry_counter / 60));
-            switch2_send_init_cmd(sw2_init_handle);
-        }
+    // Retry every ~500ms (assuming ~120Hz main loop = 60 counts)
+    if (retry_counter % 60 != 0) return;
+
+    for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
+        sw2_pad_t* pad = &sw2_pads[i];
+        if (!pad->active || pad->init_state == SW2_INIT_IDLE || pad->init_state == SW2_INIT_DONE) continue;
+        printf("[SW2_BLE] Retrying init cmd (state=%d, attempt=%lu)\n",
+               pad->init_state, (unsigned long)(retry_counter / 60));
+        switch2_send_init_cmd(pad);
     }
 }
 
@@ -5235,13 +5261,7 @@ static void switch2_retry_init_if_needed(void)
 // Total output: 1 + 16 + 16 + 9 padding = 42 bytes
 
 // Rumble state tracking
-static uint8_t sw2_last_rumble_left = 0;
-static uint8_t sw2_last_rumble_right = 0;
-static uint8_t sw2_rumble_tid = 0;
 static uint32_t sw2_rumble_send_counter = 0;
-
-// Player LED state tracking
-static uint8_t sw2_last_player_led = SW2_INIT_PLAYER_LED;
 
 // Player LED patterns (cumulative, matching joypad-web)
 static const uint8_t SW2_PLAYER_LED_PATTERNS[] = {
@@ -5252,11 +5272,11 @@ static const uint8_t SW2_PLAYER_LED_PATTERNS[] = {
 };
 
 // A pad that just connected is still, with the light the init sequence gives it
-static void switch2_reset_feedback(void)
+static void switch2_reset_feedback(sw2_pad_t* pad)
 {
-    sw2_last_rumble_left = 0;
-    sw2_last_rumble_right = 0;
-    sw2_last_player_led = SW2_INIT_PLAYER_LED;
+    pad->last_rumble_left = 0;
+    pad->last_rumble_right = 0;
+    pad->last_player_led = SW2_INIT_PLAYER_LED;
 }
 
 // Send player LED command to Switch 2 controller. False if it could not be sent.
@@ -5306,8 +5326,10 @@ static void encode_haptic(uint8_t* out, uint8_t intensity)
 
 // Send rumble command to Switch 2 controller via BLE
 // Pro uses HD haptics, GameCube uses simple on/off. False if it could not be sent.
-static bool switch2_send_rumble(hci_con_handle_t con_handle, uint8_t left, uint8_t right)
+static bool switch2_send_rumble(sw2_pad_t* pad, uint8_t left, uint8_t right)
 {
+    hci_con_handle_t con_handle = pad->handle;
+
     // Get connection to check PID
     ble_connection_t* conn = find_connection_by_handle(con_handle);
 
@@ -5315,8 +5337,8 @@ static bool switch2_send_rumble(hci_con_handle_t con_handle, uint8_t left, uint8
     memset(buf, 0, sizeof(buf));
 
     // Counter with state bits
-    uint8_t counter = 0x50 | (sw2_rumble_tid & 0x0F);
-    sw2_rumble_tid++;
+    uint8_t counter = 0x50 | (pad->rumble_tid & 0x0F);
+    pad->rumble_tid++;
 
     if (conn && conn->pid == 0x2073) {
         // GameCube controller: simple on/off rumble
@@ -5346,16 +5368,14 @@ static bool switch2_send_rumble(hci_con_handle_t con_handle, uint8_t left, uint8
     }
 }
 
-// Check feedback system and send rumble/LED if needed (called from task loop)
-static void switch2_handle_feedback(void)
+// Send one pad its rumble/LED if needed
+static void switch2_handle_pad_feedback(sw2_pad_t* pad)
 {
-    // Only process if we have an active Switch 2 connection
-    if (sw2_init_state != SW2_INIT_DONE || sw2_init_handle == 0) return;
-
-    sw2_rumble_send_counter++;
+    // Only process if this is an active Switch 2 connection
+    if (!pad->active || pad->init_state != SW2_INIT_DONE) return;
 
     // Get conn_index from HCI handle
-    int conn_index = get_ble_conn_index_by_handle(sw2_init_handle);
+    int conn_index = get_ble_conn_index_by_handle(pad->handle);
     if (conn_index < 0) return;
 
     // Find player index for this device
@@ -5383,31 +5403,40 @@ static void switch2_handle_feedback(void)
         led_pattern = SW2_PLAYER_LED_PATTERNS[idx];
     }
 
-    if (led_pattern != sw2_last_player_led &&
-        switch2_send_player_led(sw2_init_handle, led_pattern)) {
-        sw2_last_player_led = led_pattern;
+    if (led_pattern != pad->last_player_led &&
+        switch2_send_player_led(pad->handle, led_pattern)) {
+        pad->last_player_led = led_pattern;
     }
 
     // --- Handle Rumble ---
-    bool value_changed = (fb->rumble.left != sw2_last_rumble_left ||
-                          fb->rumble.right != sw2_last_rumble_right);
+    bool value_changed = (fb->rumble.left != pad->last_rumble_left ||
+                          fb->rumble.right != pad->last_rumble_right);
 
     // Send rumble if:
     // 1. Values changed, OR
     // 2. Rumble is active and we need periodic refresh (every ~50ms at 120Hz = 6 ticks)
-    bool need_refresh = (sw2_last_rumble_left > 0 || sw2_last_rumble_right > 0) &&
+    bool need_refresh = (pad->last_rumble_left > 0 || pad->last_rumble_right > 0) &&
                         (sw2_rumble_send_counter % 6 == 0);
 
     // A send that fails is tried again on the next pass, because the values still differ
     if ((fb->rumble_dirty || value_changed || need_refresh) &&
-        switch2_send_rumble(sw2_init_handle, fb->rumble.left, fb->rumble.right)) {
-        sw2_last_rumble_left = fb->rumble.left;
-        sw2_last_rumble_right = fb->rumble.right;
+        switch2_send_rumble(pad, fb->rumble.left, fb->rumble.right)) {
+        pad->last_rumble_left = fb->rumble.left;
+        pad->last_rumble_right = fb->rumble.right;
     }
 
     // Clear dirty flags after processing
     if (fb->rumble_dirty || fb->led_dirty) {
         feedback_clear_dirty(player_idx);
+    }
+}
+
+// Check feedback system for every connected Switch 2 pad (called from task loop)
+static void switch2_handle_feedback(void)
+{
+    sw2_rumble_send_counter++;
+    for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
+        switch2_handle_pad_feedback(&sw2_pads[i]);
     }
 }
 
@@ -5435,9 +5464,11 @@ static void register_switch2_hid_listener(hci_con_handle_t con_handle)
 
     conn->conn_index = BLE_CONN_INDEX_OFFSET + ble_index;
     conn->hid_ready = true;
-    sw2_init_handle = con_handle;
-    sw2_init_state = SW2_INIT_IDLE;
-    switch2_reset_feedback();
+    sw2_pad_t* pad = &sw2_pads[ble_index];
+    pad->active = true;
+    pad->handle = con_handle;
+    pad->init_state = SW2_INIT_IDLE;
+    switch2_reset_feedback(pad);
 
     printf("[SW2_BLE] Connection: VID=0x%04X PID=0x%04X conn_index=%d\n",
            conn->vid, conn->pid, conn->conn_index);
@@ -5448,7 +5479,7 @@ static void register_switch2_hid_listener(hci_con_handle_t con_handle)
     switch2_ack_characteristic.end_handle = 0x001A + 1;
 
     gatt_client_listen_for_characteristic_value_updates(
-        &switch2_ack_notification_listener,
+        &switch2_ack_notification_listener[ble_index],
         switch2_ack_notification_handler,
         con_handle,
         &switch2_ack_characteristic);
@@ -5459,7 +5490,7 @@ static void register_switch2_hid_listener(hci_con_handle_t con_handle)
     switch2_hid_characteristic.end_handle = SW2_INPUT_REPORT_HANDLE + 1;
 
     gatt_client_listen_for_characteristic_value_updates(
-        &switch2_hid_notification_listener,
+        &switch2_hid_notification_listener[ble_index],
         switch2_hid_notification_handler,
         con_handle,
         &switch2_hid_characteristic);
