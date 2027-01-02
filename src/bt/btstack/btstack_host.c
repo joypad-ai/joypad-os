@@ -219,6 +219,7 @@ typedef struct {
     // window, force a DIS read so the DIS-reactive Valve switch can fire.
     uint32_t connect_ms;      // when the LE link connected (0 = slot unused)
     bool dis_probe_started;   // proactive DIS query already issued for this link
+    bool dis_waiting;         // wants its device information read, see read_device_information()
 } ble_connection_t;
 
 // BLE conn_index offset (BLE devices use conn_index >= this value)
@@ -734,6 +735,9 @@ static struct {
 static void mp_hid_setup_task(void);
 static void start_battery_service_client(hci_con_handle_t handle);
 static void dis_client_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size);
+static void read_device_information(ble_connection_t *conn);
+static void read_next_device_information(void);
+static hci_con_handle_t dis_reading = HCI_CON_HANDLE_INVALID;  // pad whose device information is being read
 
 // ============================================================================
 // INITIALIZATION
@@ -4476,24 +4480,30 @@ static bool valve_handle_rumble(void)
 #define BLE_IDENTIFY_STALL_MS 3500
 static void ble_identify_stall_task(void)
 {
+    // BTstack's device information client does not stop when a pad leaves during its
+    // read: it never reports DONE and refuses every later read. Free it here, when
+    // BTstack is finished with the lost link.
+    if (dis_reading != HCI_CON_HANDLE_INVALID && !find_connection_by_handle(dis_reading)) {
+        device_information_service_client_init();
+        dis_reading = HCI_CON_HANDLE_INVALID;
+    }
+    read_next_device_information();
+
     uint32_t now = btstack_run_loop_get_time_ms();
     for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
         ble_connection_t* c = &hid_state.connections[i];
         if (c->handle == HCI_CON_HANDLE_INVALID) continue;   // slot unused
         if (c->connect_ms == 0) continue;
         if (c->dis_probe_started) continue;
+        if (c->dis_waiting || c->handle == dis_reading) continue;  // its read is on the way
         if (c->vid != 0) continue;                           // already identified
         if (c->profile && c->profile->ble == BT_BLE_VALVE) continue; // valve owns it
         if ((now - c->connect_ms) < BLE_IDENTIFY_STALL_MS) continue;
         if (!gatt_client_is_ready(c->handle)) continue;      // don't collide with an op in flight
         printf("[BTSTACK_HOST] link 0x%04X unidentified after %ums — forcing DIS read\n",
                c->handle, (unsigned)(now - c->connect_ms));
-        uint8_t st = device_information_service_client_query(c->handle, dis_client_handler);
-        if (st == ERROR_CODE_SUCCESS) {
-            c->dis_probe_started = true;  // one-shot; DIS handler drives the rest
-        } else {
-            printf("[BTSTACK_HOST] forced DIS query rejected (0x%02X) — will retry\n", st);
-        }
+        c->dis_probe_started = true;  // one-shot; DIS handler drives the rest
+        read_device_information(c);
     }
 }
 
@@ -5587,6 +5597,29 @@ static void start_battery_service_client(hci_con_handle_t handle)
 // DIS (DEVICE INFORMATION SERVICE) CLIENT HANDLER
 // ============================================================================
 
+// BTstack has one device information client and refuses a second pad while it is in
+// use, so a pad that comes up during another's read waits for its turn.
+static void read_next_device_information(void)
+{
+    for (int i = 0; i < MAX_BLE_CONNECTIONS && dis_reading == HCI_CON_HANDLE_INVALID; i++) {
+        ble_connection_t *conn = &hid_state.connections[i];
+        if (conn->handle == HCI_CON_HANDLE_INVALID || !conn->dis_waiting) continue;
+        conn->dis_waiting = false;
+        dis_reading = conn->handle;
+        if (device_information_service_client_query(conn->handle, dis_client_handler) != ERROR_CODE_SUCCESS) {
+            dis_reading = HCI_CON_HANDLE_INVALID;
+            start_battery_service_client(conn->handle);
+        }
+    }
+}
+
+static void read_device_information(ble_connection_t *conn)
+{
+    if (conn->handle == dis_reading) return;  // already being read
+    conn->dis_waiting = true;
+    read_next_device_information();
+}
+
 static void dis_client_handler(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size)
 {
     UNUSED(packet_type);
@@ -5646,11 +5679,11 @@ static void dis_client_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
 
         case GATTSERVICE_SUBEVENT_DEVICE_INFORMATION_FIRMWARE_REVISION: {
             hci_con_handle_t handle = gattservice_subevent_device_information_firmware_revision_get_con_handle(packet);
-            // Store for the active DIS connection, NOT gated on mp_nus being armed:
-            // PnP ID (which arms mp_nus by VID/PID) comes LAST in DIS, after the
-            // firmware-revision read — gating on mp_nus.handle here would miss it.
+            // Store it even if mp_nus is not armed yet: PnP ID (which arms mp_nus by
+            // VID/PID) comes LAST in DIS, after the firmware-revision read. Once it is
+            // armed, another pad's version must not replace the relay's.
             if (gattservice_subevent_device_information_firmware_revision_get_att_status(packet) == ATT_ERROR_SUCCESS
-                && handle == hid_state.gatt_handle) {
+                && (mp_nus.handle == HCI_CON_HANDLE_INVALID || mp_nus.handle == handle)) {
                 const char* fw = gattservice_subevent_device_information_firmware_revision_get_value(packet);
                 if (fw) {
                     strncpy(mp_nus.firmware, fw, sizeof(mp_nus.firmware) - 1);
@@ -5665,6 +5698,8 @@ static void dis_client_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
             hci_con_handle_t handle = gattservice_subevent_device_information_done_get_con_handle(packet);
             uint8_t att_status = gattservice_subevent_device_information_done_get_att_status(packet);
             printf("[BTSTACK_HOST] DIS query done: handle=0x%04X status=0x%02X\n", handle, att_status);
+            dis_reading = HCI_CON_HANDLE_INVALID;
+            read_next_device_information();
             // Skip the standard Battery Service client for devices on the Valve GATT
             // path (Steam Controller 2): it has its own battery characteristic, and a
             // concurrent BAS query would contend with the Valve service discovery we
@@ -5776,11 +5811,8 @@ static void hids_client_handler(uint8_t packet_type, uint16_t channel, uint8_t *
                 ble_connection_t* nconn = find_connection_by_hids_cid(cid);
                 hci_con_handle_t nhandle = nconn ? nconn->handle : hid_state.gatt_handle;
 
-                uint8_t dis = device_information_service_client_query(
-                    nhandle, dis_client_handler);
-                if (dis != ERROR_CODE_SUCCESS) {
-                    start_battery_service_client(nhandle);
-                }
+                ble_connection_t* dconn = nconn ? nconn : find_connection_by_handle(nhandle);
+                if (dconn) read_device_information(dconn);
                 // Recognize the MouthPad by the live conn name OR the stored
                 // last-connected name (a reconnect can leave conn->name empty,
                 // which previously left the NUS relay stuck unarmed -> the app
