@@ -80,7 +80,7 @@
 
 #define ENABLE_HID_HOST
 #define MAX_NR_HID_HOST_CONNECTIONS 2
-#define MAX_NR_HIDS_CLIENTS 1
-#define MAX_NR_BATTERY_SERVICE_CLIENTS 1
+#define MAX_NR_HIDS_CLIENTS 2   // one per connection, or a second generic pad gets no input
+#define MAX_NR_BATTERY_SERVICE_CLIENTS 2
 
 #endif // BTSTACK_CONFIG_H

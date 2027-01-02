@@ -210,6 +210,7 @@ typedef struct {
     // global) so two BLE HID devices route reports + descriptors independently —
     // a shared cid cross-wires their reports/descriptors -> garbage.
     uint16_t hids_cid;
+    uint16_t bas_cid;   // Battery Service client
 
     // Identify-stall watchdog: when a link comes up unidentified (no name match,
     // generic HOGP path) and the generic HIDS bring-up never reaches the point
@@ -280,9 +281,6 @@ static struct {
 
     // HIDS Client cid is now PER-CONNECTION (ble_connection_t.hids_cid) so two
     // BLE HID devices don't cross-wire. (Removed the single global hids_cid.)
-
-    // Battery Service Client
-    uint16_t bas_cid;
 
 } hid_state;
 
@@ -3130,6 +3128,7 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                     bt_on_disconnect(conn->conn_index);
                 }
                 uint16_t dcid = conn->hids_cid;   // capture before the memset clears it
+                uint16_t bas_cid = conn->bas_cid;
                 memset(conn, 0, sizeof(*conn));
                 conn->handle = HCI_CON_HANDLE_INVALID;
 
@@ -3137,9 +3136,8 @@ static void packet_handler(uint8_t packet_type, uint16_t channel, uint8_t *packe
                 if (dcid != 0) {
                     hids_client_disconnect(dcid);
                 }
-                if (hid_state.bas_cid != 0) {
-                    battery_service_client_disconnect(hid_state.bas_cid);
-                    hid_state.bas_cid = 0;
+                if (bas_cid != 0) {
+                    battery_service_client_disconnect(bas_cid);
                 }
                 hid_state.gatt_state = GATT_IDLE;
                 hid_state.gatt_handle = 0;
@@ -5551,14 +5549,18 @@ static void bas_client_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
 
             if (att_status != ATT_ERROR_SUCCESS) break;
 
-            // Find conn_index for the current BLE connection
-            int conn_index = get_ble_conn_index_by_handle(hid_state.gatt_handle);
-            if (conn_index >= 0) {
-                bthid_set_battery_level((uint8_t)conn_index, level);
-            }
-            // Cache for the MouthPad relay's connection-status response.
-            if (hid_state.gatt_handle == mp_nus.handle) {
-                mp_nus.last_battery = level;
+            // The level belongs to the pad this client was opened for
+            uint16_t cid = gattservice_subevent_battery_service_level_get_bas_cid(packet);
+            for (int i = 0; i < MAX_BLE_CONNECTIONS; i++) {
+                ble_connection_t *conn = &hid_state.connections[i];
+                if (conn->handle == HCI_CON_HANDLE_INVALID || conn->bas_cid != cid) continue;
+                if (conn->conn_index > 0) {
+                    bthid_set_battery_level(conn->conn_index, level);
+                }
+                // Cache for the MouthPad relay's connection-status response.
+                if (conn->handle == mp_nus.handle) {
+                    mp_nus.last_battery = level;
+                }
             }
             break;
         }
@@ -5570,11 +5572,14 @@ static void bas_client_handler(uint8_t packet_type, uint16_t channel, uint8_t *p
 
 static void start_battery_service_client(hci_con_handle_t handle)
 {
-    uint8_t status = battery_service_client_connect(handle, bas_client_handler, 60000, &hid_state.bas_cid);
+    ble_connection_t *conn = find_connection_by_handle(handle);
+    if (!conn) return;  // the pad left while its device information was being read
+
+    uint8_t status = battery_service_client_connect(handle, bas_client_handler, 60000, &conn->bas_cid);
     if (status != ERROR_CODE_SUCCESS) {
         printf("[BTSTACK_HOST] BAS connect failed: status=%d\n", status);
     } else {
-        printf("[BTSTACK_HOST] BAS connect started: cid=0x%04X\n", hid_state.bas_cid);
+        printf("[BTSTACK_HOST] BAS connect started: cid=0x%04X\n", conn->bas_cid);
     }
 }
 
