@@ -10,6 +10,7 @@
 #include "devices/vendors/sony/sony_ds3.h"
 #include "devices/vendors/sony/sony_ds4.h"
 #include "devices/vendors/sony/sony_ds5.h"
+#include "devices/vendors/sony/sony_access_usb.h"
 #include "devices/vendors/sony/sony_psc.h"
 #include "devices/vendors/8bitdo/8bitdo_bta.h"
 #include "devices/vendors/8bitdo/8bitdo_m30.h"
@@ -38,6 +39,7 @@ void register_devices() {
     device_interfaces[CONTROLLER_DUALSHOCK3] = &sony_ds3_interface;
     device_interfaces[CONTROLLER_DUALSHOCK4] = &sony_ds4_interface;
     device_interfaces[CONTROLLER_DUALSENSE] = &sony_ds5_interface;
+    device_interfaces[CONTROLLER_PS_ACCESS] = &sony_access_interface;
     device_interfaces[CONTROLLER_PSCLASSIC] = &sony_psc_interface;
     device_interfaces[CONTROLLER_8BITDO_BTA] = &bitdo_bta_interface;
     device_interfaces[CONTROLLER_8BITDO_M30] = &bitdo_m30_interface;

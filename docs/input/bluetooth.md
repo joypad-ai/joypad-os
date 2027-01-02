@@ -29,6 +29,7 @@ Classic BT controllers (DualShock 3/4, DualSense, Switch Pro, Wii U Pro) require
 | DualShock 3 (PS3) | Supported (with rumble) |
 | DualShock 4 (PS4) | Supported (with rumble, touchpad) |
 | DualSense (PS5) | Supported (with rumble) |
+| PlayStation Access (PS5) | Supported (input only; uses the profile saved on the controller) |
 | Switch Pro Controller | Supported (with rumble) |
 | Switch 2 Pro Controller | Supported |
 | Wii U Pro Controller | Supported |

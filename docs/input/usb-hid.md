@@ -26,6 +26,7 @@ Registered controller types:
 | DualShock 3 | `sony_ds3` | `vendors/sony/` |
 | DualShock 4 | `sony_ds4` | `vendors/sony/` |
 | DualSense / DualSense Edge | `sony_ds5` | `vendors/sony/` |
+| PlayStation Access | `sony_access` | `vendors/sony/` |
 | PlayStation Classic | `sony_psc` | `vendors/sony/` |
 | Switch Pro | `switch_pro` | `vendors/nintendo/` |
 | Switch 2 Pro | `switch2_pro` | `vendors/nintendo/` |

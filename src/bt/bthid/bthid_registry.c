@@ -9,6 +9,7 @@
 #include "devices/vendors/sony/ds3_bt.h"
 #include "devices/vendors/sony/ds4_bt.h"
 #include "devices/vendors/sony/ds5_bt.h"
+#include "devices/vendors/sony/access_bt.h"
 #include "devices/vendors/nintendo/switch_pro_bt.h"
 #include "devices/vendors/nintendo/switch2_ble.h"
 #include "devices/vendors/nintendo/wii_u_pro_bt.h"
@@ -33,6 +34,7 @@ void bthid_registry_init(void)
     ds3_bt_register();
     ds4_bt_register();
     ds5_bt_register();
+    access_bt_register();
 
     // Nintendo controllers
     switch_pro_bt_register();

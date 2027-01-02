@@ -20,6 +20,7 @@ Complete list of supported input devices for Joypad OS adapters.
 - DualShock 3 (PS3)
 - DualShock 4 (PS4)
 - DualSense (PS5)
+- PlayStation Access controller (PS5) - input only; uses the profile saved on the controller
 
 **Features:**
 - Full button and analog support
@@ -131,6 +132,7 @@ Bluetooth controllers connect via USB Bluetooth dongles on RP2040 boards, or via
 | DualShock 3 (PS3) | Supported (with rumble) |
 | DualShock 4 (PS4) | Supported (with rumble, touchpad) |
 | DualSense (PS5) | Supported (with rumble) |
+| PlayStation Access (PS5) | Supported (input only; uses the profile saved on the controller) |
 | Switch Pro Controller | Supported (with rumble) |
 | Switch 2 Pro Controller | Supported |
 | Wii U Pro Controller | Supported |
