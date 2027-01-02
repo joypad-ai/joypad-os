@@ -78,8 +78,8 @@
 // L2CAP services
 #define MAX_NR_L2CAP_SERVICES 3
 
-// GATT clients (for BLE devices)
-#define MAX_NR_GATT_CLIENTS 1
+// GATT clients (one per connection, or a second pad gets no input)
+#define MAX_NR_GATT_CLIENTS 2
 
 // Whitelist entries
 #define MAX_NR_WHITELIST_ENTRIES 2
@@ -104,10 +104,10 @@
 // Number of HID Host connections
 #define MAX_NR_HID_HOST_CONNECTIONS 2
 
-// Number of HIDS clients (BLE HID Service clients)
-#define MAX_NR_HIDS_CLIENTS 1
+// HIDS clients (one per connection, or a second generic BLE pad gets no input)
+#define MAX_NR_HIDS_CLIENTS 2
 
 // Number of Battery Service clients (BLE Battery Service)
-#define MAX_NR_BATTERY_SERVICE_CLIENTS 1
+#define MAX_NR_BATTERY_SERVICE_CLIENTS 2
 
 #endif // BTSTACK_CONFIG_H
