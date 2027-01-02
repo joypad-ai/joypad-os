@@ -244,6 +244,7 @@ static void update_device_info(uint8_t dev_addr, int8_t instance, input_transpor
                 cached_gamepad_type = SINPUT_TYPE_PS4;
                 return;
             case CONTROLLER_DUALSENSE:
+            case CONTROLLER_PS_ACCESS:
                 cached_face_style = SINPUT_FACE_SONY;
                 cached_gamepad_type = SINPUT_TYPE_PS5;
                 return;
@@ -295,7 +296,8 @@ static void update_device_info(uint8_t dev_addr, int8_t instance, input_transpor
                     if (bt_dev->product_id == 0x0268) {
                         cached_gamepad_type = SINPUT_TYPE_PS3;
                     } else if (bt_dev->product_id == 0x0CE6 ||
-                               bt_dev->product_id == 0x0DF2) {
+                               bt_dev->product_id == 0x0DF2 ||
+                               bt_dev->product_id == 0x0E5F) {
                         cached_gamepad_type = SINPUT_TYPE_PS5;
                     } else {
                         cached_gamepad_type = SINPUT_TYPE_PS4;
